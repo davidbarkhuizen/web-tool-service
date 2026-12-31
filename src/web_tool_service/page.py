@@ -75,6 +75,11 @@ def _guess(body: bytes) -> str:
     return "text/html" if start.startswith((b"<!doctype html", b"<html")) else "text/plain"
 
 
+def is_text(body: bytes) -> bool:
+    """Whether a file whose type nobody has said can be read as text."""
+    return body.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" not in body[:8192]
+
+
 def _is_text(kind: str) -> bool:
     return (
         kind.startswith("text/")
