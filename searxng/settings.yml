@@ -1,0 +1,23 @@
+# SearXNG for web-tool-service: only on this machine, with JSON, and with more
+# engines than it has by default, as some block a user now and then.
+use_default_settings: true
+
+search:
+  formats: [html, json]
+
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  limiter: false
+  # searxng.service sets another one at each start.
+  secret_key: "from SEARXNG_SECRET"
+
+# In a trial on 31 December 2026, these three answered every time. Brave, Qwant
+# and Yep refused, and DuckDuckGo, which is on by default, did so mostly.
+engines:
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: mwmbl
+    disabled: false

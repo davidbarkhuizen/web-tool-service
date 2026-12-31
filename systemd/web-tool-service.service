@@ -1,13 +1,15 @@
 # For the user's own systemd. See the README.
 [Unit]
-Description=Fetch pages from the web as text, for tools of a language model
+Description=Search the web, fetch pages and read PDF files, for a language model
+Wants=searxng.service
 
 [Service]
 ExecStart=%h/.local/bin/web-tool-service
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
-MemoryMax=1G
+# The programs that read PDF files count too, each with at most 1 GB.
+MemoryMax=3G
 
 [Install]
 WantedBy=default.target

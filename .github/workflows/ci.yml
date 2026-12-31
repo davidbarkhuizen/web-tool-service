@@ -17,8 +17,12 @@ jobs:
         python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
+      # Programs for PDF files. Without the second line, Ubuntu 24.04 lets no
+      # sandbox start.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap ghostscript poppler-utils tesseract-ocr
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pipx install uv
       - run: uv sync --locked --python ${{ matrix.python }}
       - run: uv run ruff check
       - run: uv run ruff format --check
-      - run: uv run pytest -q
+      - run: uv run pytest -q -rs
