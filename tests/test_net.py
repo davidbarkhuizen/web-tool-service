@@ -4,6 +4,7 @@ import ipaddress
 import ssl
 import subprocess
 import time
+from datetime import UTC, datetime
 
 import pytest
 
@@ -357,20 +358,84 @@ def test_a_packed_page_that_breaks_off_is_not_whole():
 
 def test_what_goes_wrong_is_explained():
     async def run():
-        async with Site({"/403": answer(b"secret words", "403 Forbidden")}) as site:
-            fetcher = Fetcher(names(a_test="127.0.0.1"), here)
-            errors = []
-            for url in [f"http://a.test:{site.port}/403", "http://a.test:1/", "https://a.test:1/"]:
-                with pytest.raises(ToolError) as error:
-                    await fetcher.fetch(url)
-                errors.append((error.value.code, error.value.message, error.value.detail))
-            return errors
+        fetcher = Fetcher(names(a_test="127.0.0.1"), here)
+        errors = []
+        for url in ["http://a.test:1/", "https://a.test:1/"]:
+            with pytest.raises(ToolError) as error:
+                await fetcher.fetch(url)
+            errors.append((error.value.code, error.value.message, error.value.detail))
+        return errors
 
     assert asyncio.run(run()) == [
-        ("site_failed", "a.test answered with status 403. Do not try again", None),
         ("site_failed", "a.test cannot be reached", "no connection"),
         ("site_failed", "a.test cannot be reached", "no connection"),
     ]
+
+
+def test_a_refusal_names_the_address():
+    long = "/" + "a" * 900
+
+    async def run():
+        pages = {
+            "/401": answer(b"secret words", "401 Unauthorized"),
+            "/403": answer(b"secret words", "403 Forbidden"),
+            "/404": answer(b"secret words", "404 Not Found"),
+            "/429": answer(b"", "429 Too Many Requests"),
+            "/soon": answer(b"", "429 Too Many Requests", Retry_After="120"),
+            "/busy": answer(b"", "503 Service Unavailable", Retry_After="7200"),
+            long: answer(b"", "403 Forbidden"),
+        }
+        async with Site(pages) as site:
+            to = f"http://b.test:{site.port}/403"
+            site.answers["/moved"] = answer(b"", "302 Found", Location=to)
+            fetcher = Fetcher(names(a_test="127.0.0.1", b_test="127.0.0.1"), here)
+            start, found = f"http://a.test:{site.port}", {}
+            for path in site.answers:
+                with pytest.raises(ToolError) as error:
+                    await fetcher.fetch(f"{start}{path}#part")
+                assert (error.value.code, error.value.detail) == ("site_failed", None)
+                found[path] = error.value.message.replace(start, "START")
+            return found
+
+    found = asyncio.run(run())
+    refuses = ", so it refuses this. Do not try this address again. Others of the site may work"
+    shown = found.pop(long)
+    assert len(shown) < 300 and shown.endswith("a… answered with status 403" + refuses)
+    assert found == {
+        "/401": "START/401 answered with status 401" + refuses,
+        "/403": "START/403 answered with status 403" + refuses,
+        "/404": "START/404 answered with status 404",
+        "/429": "START/429 answered with status 429: too many requests. It does not say when to "
+        "try again. Wait some minutes",
+        "/soon": "START/soon answered with status 429: too many requests. Try again in 2 minutes",
+        "/busy": "START/busy answered with status 503. Try again in 2 hours",
+        # The rest of that address is by a stranger.
+        "/moved": "START/moved leads on to b.test, which answered with status 403" + refuses,
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "wait"),
+    [
+        ("0", "a few seconds"),
+        ("30", "30 seconds"),
+        ("91", "2 minutes"),
+        ("5401", "2 hours"),
+        ("172801", "3 days"),
+        ("Thu, 31 Dec 2026 12:10:00 GMT", "10 minutes"),
+        ("Thu, 31 Dec 2026 11:00:00 GMT", "a few seconds"),
+        ("Thu, 31 Dec 2026 12:10:00 -0000", "10 minutes"),
+        ("", None),
+        ("-5", None),
+        ("soon", None),
+        ("Thu, 99 Dec 2026 12:10:00 GMT", None),
+        ("9" * 5000, None),
+        ("99999999", None),
+    ],
+)
+def test_when_to_try_again(text, wait):
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+    assert net.wait_in_words(text, now) == wait
 
 
 def test_certificates_are_checked(tmp_path):

@@ -12,6 +12,8 @@ import ssl
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
@@ -226,11 +228,12 @@ class Fetcher:
             raise ToolError(504, "timeout", "no answer in time") from None
 
     async def _follow(self, url: str, email: str | None) -> Page:
+        asked = url
         leads_on = "the page leads on to an address that is not followed"
         for _ in range(REDIRECTS + 1):
             host = urlsplit(url).hostname or ""
             try:
-                page, to = await self._get(url, email)
+                page, to = await self._get(url, email, asked)
             except _NotPublic as error:
                 message = "this address cannot be fetched"
                 raise ToolError(422, "not_public", message, str(error)) from None
@@ -257,8 +260,8 @@ class Fetcher:
             url = following
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
 
-    async def _get(self, url: str, email: str | None) -> tuple[Page | None, str]:
-        """A page, or where it leads."""
+    async def _get(self, url: str, email: str | None, asked: str) -> tuple[Page | None, str]:
+        """A page, or where it leads. `asked` is the address that the client gave."""
         parts = urlsplit(url)
         default = {"http": 80, "https": 443}[parts.scheme]
         host = parts.netloc.lower().removesuffix(f":{default}")
@@ -286,10 +289,7 @@ class Fetcher:
             if answer.status in (301, 302, 303, 307, 308) and "location" in found:
                 return None, found["location"]
             if answer.status != 200:
-                name = parts.hostname
-                message = f"{name} answered with status {answer.status}"
-                if answer.status in (401, 403, 429):
-                    message += ". Do not try again"
+                message = _refusal(url, asked, answer.status, found.get("retry-after", ""))
                 detail = None
                 if asks and not email:
                     detail = "it asks programs for an email address, and none is set"
@@ -311,6 +311,47 @@ class Fetcher:
         charset = charset and charset[1]
         size = int(length) if sized else None
         return Page(url, kind, charset, body, cut, broken, size, packed), ""
+
+
+def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
+    message = _short(asked, 150)
+    if url != asked:
+        # Only the host, as the rest of that address is by a stranger.
+        message += f" leads on to {_short(urlsplit(url).hostname or '', 50)}, which"
+    message += f" answered with status {status}"
+    wait = wait_in_words(retry_after, datetime.now(UTC))
+    if status in (401, 403):
+        message += ", so it refuses this. Do not try this address again"
+        message += ". Others of the site may work"
+    elif status == 429:
+        again = "It does not say when to try again. Wait some minutes"
+        message += ": too many requests. " + (f"Try again in {wait}" if wait else again)
+    elif status == 503 and wait:
+        message += f". Try again in {wait}"
+    return message
+
+
+def _short(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most] + "…"
+
+
+def wait_in_words(retry_after: str, now: datetime) -> str | None:
+    """The header has seconds or a date. What is longer than a year is no help."""
+    if re.fullmatch(r"[0-9]{1,8}", retry_after):
+        seconds = int(retry_after)
+    else:
+        try:
+            date = parsedate_to_datetime(retry_after)
+        except (ValueError, OverflowError):
+            return None
+        # Without a time zone, it is UTC.
+        date = date if date.tzinfo else date.replace(tzinfo=UTC)
+        seconds = math.ceil((date - now).total_seconds())
+    for size, name in ((86_400, "days"), (3_600, "hours"), (60, "minutes")):
+        # So that none of them is ever 1.
+        if seconds > size * 1.5:
+            return f"{math.ceil(seconds / size)} {name}" if seconds <= 366 * 86_400 else None
+    return f"{seconds} seconds" if seconds > 5 else "a few seconds"
 
 
 def is_pdf(kind: str, body: bytes | bytearray) -> bool:

@@ -125,6 +125,7 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 - A page that was cut off says so, with its full size if the site states it (`Content-Length`). For a page packed by `gzip`, that is the packed size. One that broke off on its way says so too: with `gzip`, the end is known even if the site gave no length
 - Up to 5 redirects, each checked like the first. Not from `https` to `http`
 - Never repeated by itself. At most 4 at a time
+- A status other than 200 is an error that names the address as the client gave it. If that led on to another host, only the name of the host is there, as the rest is by a stranger. With 401 and 403, it says that other addresses of the site may work. With 429, it says when to try again, from `Retry-After`, or that the site does not say
 
 **Only public addresses (WEB-2).** The service stands inside the user's network, so a page or a model must not reach a router or a local server through it. The service looks up the name itself, refuses if **any** address is not public, and connects to exactly the addresses that it checked. So a name that changes in between gains nothing. Not public are this machine, private, shared, link-local, unique local, multicast, reserved and documentation addresses, and IPv6 addresses that contain such an IPv4 one. A proxy from the environment is not used, as it would look up names past the check. A firewall that keeps the service's account out of the local network is a second wall.
 
