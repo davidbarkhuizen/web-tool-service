@@ -32,7 +32,7 @@ On Debian and Ubuntu:
 sudo apt install bubblewrap poppler-utils tesseract-ocr
 ```
 
-Tesseract reads English then. For another language, add its package, such as `tesseract-ocr-deu`, and start the service with `--languages deu+eng`.
+Tesseract reads English then. For another language, add its package, such as `tesseract-ocr-deu`, and start the service with [the option](#options) `--languages deu+eng`. If a language is missing, the text of a scanned page says so.
 
 Ubuntu 24.04 does not let Bubblewrap make a sandbox unless you add a profile for AppArmor. Newer ones have it. Without a sandbox, no PDF is read.
 
@@ -40,7 +40,7 @@ Ubuntu 24.04 does not let Bubblewrap make a sandbox unless you add a profile for
 
 Searches go through [SearXNG](https://docs.searxng.org), a program of its own under the AGPL. It runs on your machine and passes each search on to public engines, so **they see your searches and your network address.** There is no index of the web that runs at home.
 
-This puts it in `~/.local/share/searxng`. It needs git and Python with `venv`.
+This puts it in `~/.local/share/searxng`. It needs git, curl, and Python with `venv` (`python3-venv` on Debian and Ubuntu). As the last step, it starts SearXNG now and with each login.
 
 ```
 mkdir -p ~/.local/share/searxng
@@ -48,33 +48,53 @@ cd ~/.local/share/searxng
 git clone --depth 1 https://github.com/searxng/searxng src
 python3 -m venv venv
 venv/bin/pip install -r src/requirements.txt -r src/requirements-server.txt
-curl -LO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/searxng/settings.yml
+curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/searxng/settings.yml
 mkdir -p ~/.config/systemd/user
-curl -Lo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/searxng.service
+curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/searxng.service
 systemctl --user daemon-reload
 systemctl --user enable --now searxng
 ```
 
-To see whether it works, open <http://127.0.0.1:8888>. If you have one elsewhere on this machine, start the service with `--searxng http://127.0.0.1:PORT`. JSON must be on in its settings.
+To see whether it works, open <http://127.0.0.1:8888> after some seconds, and search. If you have one elsewhere on this machine, start the service with [the option](#options) `--searxng http://127.0.0.1:PORT`. JSON must be on in its settings.
 
-Engines block programs now and then. The settings turn on several, and a result names those that did not answer. If searches fail often, update SearXNG with `git -C ~/.local/share/searxng/src pull`.
+Engines block programs now and then. The settings turn on several, and a result names those that did not answer. If that happens often, [update SearXNG](#update).
 
 ## Start
+
+**With your login,** and now:
+
+```
+mkdir -p ~/.config/systemd/user
+curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/web-tool-service.service
+systemctl --user daemon-reload
+systemctl --user enable --now web-tool-service
+```
+
+The unit expects the program in `~/.local/bin`, where `uv` puts it. It also starts SearXNG, if that has its unit. Both end when you log out.
+
+**Or by hand,** in a terminal, until you press `Ctrl+C`:
 
 ```
 web-tool-service
 ```
 
-It listens on `127.0.0.1`, port 7392. `--port` chooses another one, and `Ctrl+C` stops it.
+### Options
 
-**To start it with your login:**
+| Option | |
+|---|---|
+| `--port PORT` | Listen on another port of `127.0.0.1` than 7392. yoke finds it by itself |
+| `--searxng ADDRESS` | Where SearXNG is, on this machine, if not at `http://127.0.0.1:8888` |
+| `--languages LANGUAGES` | For OCR, such as `deu+eng` |
+
+For the service that starts with your login, run `systemctl --user edit web-tool-service`, and write the options in the file that opens. The empty line `ExecStart=` is needed:
 
 ```
-mkdir -p ~/.config/systemd/user
-curl -Lo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/web-tool-service.service
-systemctl --user daemon-reload
-systemctl --user enable --now web-tool-service
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/web-tool-service --languages deu+eng
 ```
+
+Then run `systemctl --user restart web-tool-service`.
 
 ## Use
 
@@ -86,7 +106,9 @@ web = "offer"
 pdf = "offer"
 ```
 
-**In another program:** the address and a secret, new at each start, are in `$XDG_RUNTIME_DIR/tool-servers/web-tool-service.json`, which only you can read.
+They count for new dialogs. The service has to run on the same machine as yoke: if you use yoke over SSH, that is the other one.
+
+**In another program,** such as `curl`, here with `jq`: the address and a secret, new at each start, are in `$XDG_RUNTIME_DIR/tool-servers/web-tool-service.json`, which only you can read.
 
 ```
 server=$XDG_RUNTIME_DIR/tool-servers/web-tool-service.json
@@ -112,7 +134,59 @@ curl -H "Authorization: Bearer $(jq -r .secret $server)" \
 - What a page says is text by a stranger. It can be wrong, or try to mislead a model
 - A search or an address can carry something private out. A program that lets a model choose them should show them to you first
 
-The log names tools and errors, and never searches, addresses, pages or files.
+## Look after it
+
+| | |
+|---|---|
+| Do they run? | `systemctl --user status searxng web-tool-service` |
+| What happened? | `journalctl --user -u searxng -u web-tool-service` |
+| Start again | `systemctl --user restart searxng web-tool-service` |
+| Stop, and do not start with the login | `systemctl --user disable --now searxng web-tool-service` |
+
+The log of web-tool-service names tools and errors, and never searches, addresses, pages or files. That of SearXNG names the engines that failed. It writes some errors about engines at each start, which do no harm.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `no search engine answered`, with `timeout` for all | Your connection was probably gone for a moment. Try again after half a minute |
+| The same, with `CAPTCHA`, `access denied` or `too many requests` | The engines refuse you for now. Wait, or [update SearXNG](#update) |
+| `SearXNG does not run at …` | Start it. If it was started just now, wait some seconds |
+| `SearXNG does not give JSON` | Its `settings.yml` needs `formats: [html, json]` under `search`, as [here](searxng/settings.yml) |
+| `cannot use port 7392` | It runs already, or another program has the port. See `--port` |
+| `… is not installed` | Install [the programs for PDF files](#pdf-files), and start the service again |
+| `… cannot be reached (no such host)` | The address is wrong, or your connection was gone |
+| `web: no server` in yoke | The service does not run |
+
+### Update
+
+**web-tool-service:** install the new version over the old one, with its number in place of `v0.1.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
+
+```
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.1.0
+systemctl --user restart web-tool-service
+```
+
+**SearXNG,** now and then, as engines change. Your settings stay:
+
+```
+cd ~/.local/share/searxng
+git -C src pull
+venv/bin/pip install -r src/requirements.txt -r src/requirements-server.txt
+systemctl --user restart searxng
+```
+
+### Remove
+
+```
+systemctl --user disable --now searxng web-tool-service
+rm ~/.config/systemd/user/searxng.service ~/.config/systemd/user/web-tool-service.service
+systemctl --user daemon-reload
+uv tool uninstall web-tool-service
+rm -rf ~/.local/share/searxng
+```
+
+If you wrote options with `systemctl --user edit`, run `systemctl --user revert web-tool-service` first.
 
 ## Develop
 

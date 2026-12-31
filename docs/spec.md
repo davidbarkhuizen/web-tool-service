@@ -2,7 +2,7 @@
 
 A service that searches the web, fetches pages as text, and reads the text of PDF files, over HTTP. Below, it is called **the service**.
 
-Proposed on 31 December 2026. **Fetching pages is built.** Searching and PDF files are not. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which will be its first client. It can be read without knowing yoke.
+Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
 
 **[O]** was decided by the owner. **[T]** was tried. **[A]** is assumed. All else is a proposal.
 
@@ -184,4 +184,4 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 ## 12. Decided while building
 
 - **Python,** as proposed. Four libraries: `httpcore`, `lxml`, `starlette`, `uvicorn`
-- **The service does not start SearXNG.** Each has a unit for `systemd`
+- **The service does not start SearXNG.** Each has a unit for `systemd`, and that of the service asks `systemd` to start SearXNG too
