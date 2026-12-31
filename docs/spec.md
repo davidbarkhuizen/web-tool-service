@@ -2,7 +2,7 @@
 
 A service that searches the web, fetches pages as text, and reads the text of PDF files, over HTTP. Below, it is called **the service**.
 
-Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
+Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. 0.2.0, also from that day, looks for phrases in large files, gives the source of a page, and has keys for single sites. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
 
 **[O]** was decided by the owner. **[T]** was tried. **[A]** is assumed. All else is a proposal.
 

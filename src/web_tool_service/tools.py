@@ -23,7 +23,7 @@ from .page import cut, to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 STRANGER = (
     "Never put code, names, paths or secrets of the user in it, unless they asked for that: it "
