@@ -65,7 +65,7 @@ It is that of [tool servers](https://github.com/davidbarkhuizen/yoke/blob/main/d
 
 | Tool | Box | Arguments | `uses` |
 |---|---|---|---|
-| `fetch_url` | `web` | `url` | Sends to any site, returns a stranger's text |
+| `fetch_url` | `web` | `url`; `first_page` for a PDF | Sends to any site, returns a stranger's text |
 | `search_web` | `web` | `query` | Sends to public search engines, returns a stranger's text |
 | `read_pdf` | `pdf` | `path`, a file; `first_page`, `page_count`, `ocr` | Gets a file, returns private text |
 
@@ -85,8 +85,10 @@ If all search engines failed, that is `search_failed`, and not a result without 
 |---|---|---|
 | 422 | `bad_url` | Not a whole `http` or `https` address, longer than 1,000 characters, or with a user name, spaces or characters outside ASCII |
 | 422 | `not_public` | The address, or one that it leads to. Only `detail`, for the user, says which |
-| 422 | `no_text` | A picture or another type without text. For now, a PDF too |
-| 422 | `bad_pdf` | `detail` says why |
+| 422 | `no_text` | A picture or another type without text |
+| 422 | `too_large` | A PDF on the web with more than 50 MB |
+| 422 | `bad_pdf` | It is damaged, no PDF, needs a password, or has fewer pages |
+| 424 | `missing` | SearXNG, or Poppler. `detail` says which |
 | 502 | `site_failed` | No connection, a wrong certificate, a status other than 200, a redirect that is not followed |
 | 502 | `search_failed` | |
 | 503 | `no_sandbox` | |
@@ -107,7 +109,8 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 | Failures of engines | One CAPTCHA (DuckDuckGo) and one timeout (Google CSE). The other engine answered each time |
 | Memory | About 93 MB |
 
-- **Nearly all results came from only two engines,** Google CSE and DuckDuckGo. If both block the user, nothing is left. The setup for the service should turn on more, such as Brave, Bing and Mojeek, after trying them
+- **Nearly all results came from only two engines,** Google CSE and DuckDuckGo. If both block the user, nothing is left
+- **So more were tried on the same day** [T], with 15 of the questions. Bing, Yahoo and Mwmbl answered each time, and are on in [the settings](../searxng/settings.yml). Brave, Qwant and Yep refused from the start. DuckDuckGo now wanted a CAPTCHA 12 times of 15. The expected site was in the first 3 results for 14 of 15, after 0.9 s in the middle
 - **It was a short trial.** It says nothing about hundreds of searches in a day
 - **While the connection was bad,** in a run before that, both engines timed out, and SearXNG left them out for a while. The answer was an empty list, which is why `search_failed` exists
 - JSON is off in SearXNG by default, and has to be turned on under `search: formats:`
@@ -134,7 +137,18 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 
 Each runs in Bubblewrap: no network, an empty environment, `/usr` read-only, nothing of `/home`, input by standard input. At most 1 GB of memory, 10 s for each program and 30 s for OCR of a page, and 5 pages by OCR for a request. A picture has at most 40 million pixels.
 
-Poppler worked in that sandbox [T]: 33 to 73 ms for the text of a file, and about 220 ms for the picture of a page. Of five filings from a company register, three were only pictures. OCR is not tried yet: a few seconds for a page [A].
+Poppler worked in that sandbox [T]: 33 to 73 ms for the text of a file, and about 220 ms for the picture of a page. Of five filings from a company register, three were only pictures.
+
+**OCR on the three scans** [T], with Tesseract 5.5: 1.5 to 4 seconds for a page. Typed text came out right, with the names, numbers and dates of each form. Logos, boxes and handwriting became nonsense, which is why each such page says that it may be wrong.
+
+**Built this way:**
+
+- A page with fewer than 20 visible characters is read by OCR. A stamp on a scan is so little
+- A page that is too large for 300 points per inch gets a smaller picture
+- After 5 pages by OCR, or 1,000,000 characters, the result ends with a whole page and says where to go on
+- Without Tesseract, or if it fails, the other pages are still read, and the page says why it was not
+- `fetch_url` reads a PDF in the same way, with `first_page` to go on. A call reads the file anew, as the service keeps nothing
+- A program that writes more than it may is ended. What it wrote has to be taken from the pipe then, or Python waits for its end forever
 
 ## 8. Where it runs, and who may use it
 
@@ -163,8 +177,8 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 ## 11. Order of work
 
 1. The frame, access and `fetch_url`. **Built**
-2. `search_web`
-3. `read_pdf`, with OCR
+2. `search_web`. **Built**
+3. `read_pdf`, with OCR. **Built**
 4. Later: a browser for pages made by scripts, and an adapter for MCP
 
 ## 12. Decided while building

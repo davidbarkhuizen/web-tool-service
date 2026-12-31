@@ -35,8 +35,6 @@ def to_text(body: bytes, content_type: str, charset: str | None, url: str) -> tu
         text, notes = _from_html(_decode(body, charset, meta=True), url)
     elif _is_text(kind):
         text, notes = _decode(body, charset, meta=False), []
-    elif kind == "application/pdf" or body.startswith(b"%PDF-"):
-        raise ToolError(422, "no_text", "this is a PDF, which cannot be read yet")
     else:
         # The type is by a stranger, so it is only named if it looks like one.
         known = re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,60}", kind)

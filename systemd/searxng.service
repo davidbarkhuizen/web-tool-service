@@ -1,0 +1,15 @@
+# SearXNG for the user's own systemd, as the README of web-tool-service sets it up.
+[Unit]
+Description=SearXNG, for searches by web-tool-service
+
+[Service]
+Environment=SEARXNG_SETTINGS_PATH=%h/.local/share/searxng/settings.yml
+Environment=PYTHONPATH=%h/.local/share/searxng/src
+ExecStart=/bin/sh -c 'SEARXNG_SECRET=$$(od -An -N32 -tx1 /dev/urandom | tr -d " \\n") exec %h/.local/share/searxng/venv/bin/python -m searx.webapp'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target
