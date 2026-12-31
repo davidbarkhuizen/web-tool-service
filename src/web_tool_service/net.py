@@ -279,22 +279,27 @@ class Fetcher:
             if encoding not in ("identity", "gzip", "x-gzip", ""):
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
             kind, _, rest = found.get("content-type", "").partition(";")
-            pdf = kind.strip().lower() == PDF
-            most = MOST_PDF_BYTES if pdf else MOST_BYTES
+            kind = kind.strip().lower()
             stream = answer.aiter_stream()
             if "gzip" in encoding:
                 stream = _unpacked(stream)
-            body, cut, broken = await _read(stream, most)
+            body, cut, broken = await _read(stream, kind)
         charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
-        return Page(url, kind.strip().lower(), charset and charset[1], body, cut, broken), ""
+        return Page(url, kind, charset and charset[1], body, cut, broken), ""
 
 
-async def _read(stream, most: int) -> tuple[bytes, bool, bool]:
-    """At most `most` bytes, whether there was more, and whether it broke off."""
+def is_pdf(kind: str, body: bytes | bytearray) -> bool:
+    """Some sites call a PDF something else."""
+    return kind == PDF or body.startswith(b"%PDF-")
+
+
+async def _read(stream, kind: str) -> tuple[bytes, bool, bool]:
+    """The body up to its limit, whether there was more, and whether it broke off."""
     body = bytearray()
     try:
         async for piece in stream:
             body += piece
+            most = MOST_PDF_BYTES if is_pdf(kind, body) else MOST_BYTES
             if len(body) > most:
                 return bytes(body[:most]), True, False
     except _BrokenOff:

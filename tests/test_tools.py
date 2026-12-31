@@ -9,6 +9,8 @@ import pytest
 from pdfs import pdf
 from test_net import Site, answer, here, names, unsized
 
+from web_tool_service import net
+from web_tool_service import tools as module
 from web_tool_service.errors import ToolError
 from web_tool_service.net import Fetcher
 from web_tool_service.search import Searcher
@@ -128,6 +130,25 @@ def test_what_broke_off_is_marked():
     typed = pdf(b"A line that is long enough")
     error = fetch({"/": unsized(gzip.compress(typed)[:-9], "application/pdf")})
     assert (error.code, error.message) == ("site_failed", "this PDF broke off on its way")
+
+
+def test_a_pdf_is_known_by_its_first_bytes():
+    # A PDF can have anything behind its end.
+    large = pdf(b"A line that is long enough") + b"\n" * net.MOST_BYTES
+    kind = "application/octet-stream"
+    for page in (answer(large, Content_Type=kind), unsized(gzip.compress(large), kind)):
+        assert "A line that is long enough" in fetch({"/": page})["text"]
+    # Only the beginning counts, and the limit for others stays.
+    result = fetch({"/": answer(b"a %PDF-" + large, Content_Type="text/plain")})
+    assert result["notes"][0] == "the page was cut off after 5 MB"
+
+
+def test_a_pdf_that_is_too_large_is_refused(monkeypatch):
+    monkeypatch.setattr(net, "MOST_PDF_BYTES", 6_000_000)
+    monkeypatch.setattr(module, "MOST_PDF_BYTES", 6_000_000)
+    large = answer(pdf(b"") + b"\n" * 6_000_000, Content_Type="text/html")
+    error = fetch({"/": large})
+    assert (error.code, error.message) == ("too_large", "this PDF has more than 6 MB")
 
 
 def test_a_file_comes_with_the_call():

@@ -4,7 +4,7 @@ import base64
 import binascii
 
 from .errors import ToolError
-from .net import ALL_SECONDS, MOST_BYTES, MOST_PDF_BYTES, PDF, Fetcher
+from .net import ALL_SECONDS, MOST_BYTES, MOST_PDF_BYTES, Fetcher, is_pdf
 from .page import to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
@@ -204,9 +204,9 @@ class Tools:
 
     async def fetch_url(self, email: str | None, url: str, first_page: int = 1) -> dict:
         page = await self._fetcher.fetch(url, email)
-        if page.content_type == PDF or page.body.startswith(b"%PDF-"):
+        if is_pdf(page.content_type, page.body):
             if page.cut:
-                most = (MOST_PDF_BYTES if page.content_type == PDF else MOST_BYTES) // 1_000_000
+                most = MOST_PDF_BYTES // 1_000_000
                 raise ToolError(422, "too_large", f"this PDF has more than {most} MB")
             if page.broken:
                 raise ToolError(502, "site_failed", "this PDF broke off on its way")
