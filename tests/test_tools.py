@@ -1,12 +1,13 @@
 import asyncio
 import base64
+import gzip
 import ipaddress
 import json
 
 import httpcore
 import pytest
 from pdfs import pdf
-from test_net import Site, answer, here, names
+from test_net import Site, answer, here, names, unsized
 
 from web_tool_service.errors import ToolError
 from web_tool_service.net import Fetcher
@@ -102,6 +103,31 @@ def test_a_pdf_on_the_web_is_read():
     assert first["source"] == start + "/typed"
     assert first["text"].startswith("[page 1 of 2: text of the file]\n")
     assert second["text"].startswith("[page 2 of 2: ")
+
+
+def fetch(answers, path="/", **arguments):
+    """What the tool gives for a page of a.test, or its error."""
+
+    async def run():
+        async with Site(answers) as site:
+            tools = Tools(Fetcher(names(a_test="127.0.0.1", b_test="127.0.0.1"), here))
+            url = f"http://a.test:{site.port}{path}"
+            try:
+                return await tools.call("fetch_url", {"url": url, **arguments})
+            except ToolError as error:
+                return error
+
+    return asyncio.run(run())
+
+
+def test_what_broke_off_is_marked():
+    text = b"".join(b"line %d\n" % n for n in range(50_000))
+    result = fetch({"/": unsized(gzip.compress(text)[:-1000])})
+    assert result["text"].startswith("line 0\nline 1\n")
+    assert result["notes"] == ["the page broke off on its way, so its end is missing"]
+    typed = pdf(b"A line that is long enough")
+    error = fetch({"/": unsized(gzip.compress(typed)[:-9], "application/pdf")})
+    assert (error.code, error.message) == ("site_failed", "this PDF broke off on its way")
 
 
 def test_a_file_comes_with_the_call():

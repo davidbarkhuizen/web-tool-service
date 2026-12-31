@@ -208,11 +208,15 @@ class Tools:
             if page.cut:
                 most = (MOST_PDF_BYTES if page.content_type == PDF else MOST_BYTES) // 1_000_000
                 raise ToolError(422, "too_large", f"this PDF has more than {most} MB")
+            if page.broken:
+                raise ToolError(502, "site_failed", "this PDF broke off on its way")
             text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
             return {"text": text, "source": page.url, "notes": notes}
         text, notes = to_text(page.body, page.content_type, page.charset, page.url)
         if page.cut:
             notes.insert(0, f"the page was cut off after {MOST_BYTES // 1_000_000} MB")
+        if page.broken:
+            notes.insert(0, "the page broke off on its way, so its end is missing")
         return {"text": text, "source": page.url, "notes": notes}
 
     async def read_pdf(

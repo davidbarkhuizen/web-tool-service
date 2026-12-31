@@ -322,6 +322,39 @@ def test_limits():
     }
 
 
+def unsized(body, kind="text/plain", packed=True):
+    """An answer that ends with the connection, and does not say how long it is."""
+    head = f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n"
+    return (head + "Content-Encoding: gzip\r\n" * packed + "\r\n").encode() + body
+
+
+def test_a_packed_page_that_breaks_off_is_not_whole():
+    text = b"".join(b"line %d\n" % n for n in range(50_000))
+    packed = gzip.compress(text)
+    pages = {
+        "/whole": unsized(packed),
+        "/half": unsized(packed[: len(packed) // 2]),
+        "/end": unsized(packed[:-1]),
+        # Several files in one are allowed, and so is something else behind them.
+        "/two": unsized(gzip.compress(text) + gzip.compress(b"more")),
+        "/filled": unsized(packed + b"\0" * 100),
+        "/empty": unsized(b""),
+    }
+
+    async def run():
+        async with Site(pages) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here)
+            start = f"http://a.test:{site.port}"
+            return {path: await fetcher.fetch(start + path) for path in pages}
+
+    found = asyncio.run(run())
+    broken = {path: page.broken for path, page in found.items()}
+    assert broken == dict.fromkeys(pages, False) | {"/half": True, "/end": True}
+    assert found["/whole"].body == found["/filled"].body == text
+    assert found["/two"].body == text + b"more"
+    assert 0 < len(found["/half"].body) < len(text) and text.startswith(found["/half"].body)
+
+
 def test_what_goes_wrong_is_explained():
     async def run():
         async with Site({"/403": answer(b"secret words", "403 Forbidden")}) as site:

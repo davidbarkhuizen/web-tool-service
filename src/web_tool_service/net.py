@@ -9,7 +9,7 @@ import re
 import socket
 import ssl
 import zlib
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -21,6 +21,8 @@ CONNECT_SECONDS = 5
 ALL_SECONDS = 30
 MOST_BYTES = 5_000_000
 MOST_PDF_BYTES = 50_000_000
+# The most that is unpacked at once.
+PIECE = 1 << 18
 PDF = "application/pdf"
 REDIRECTS = 5
 
@@ -93,6 +95,10 @@ class _NoSuchHost(Exception):
     pass
 
 
+class _BrokenOff(Exception):
+    pass
+
+
 class _Checked(httpcore.AsyncNetworkBackend):
     """Connects only to public addresses. httpcore asks it for every connection."""
 
@@ -137,7 +143,10 @@ class Page:
     content_type: str
     charset: str | None
     body: bytes
+    # There was more than is read.
     cut: bool
+    # It ended before its end.
+    broken: bool
 
 
 def check_url(url: str) -> str:
@@ -272,20 +281,46 @@ class Fetcher:
             kind, _, rest = found.get("content-type", "").partition(";")
             pdf = kind.strip().lower() == PDF
             most = MOST_PDF_BYTES if pdf else MOST_BYTES
-            body, cut = await _read(answer.aiter_stream(), "gzip" in encoding, most)
+            stream = answer.aiter_stream()
+            if "gzip" in encoding:
+                stream = _unpacked(stream)
+            body, cut, broken = await _read(stream, most)
         charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
-        return Page(url, kind.strip().lower(), charset and charset[1], body, cut), ""
+        return Page(url, kind.strip().lower(), charset and charset[1], body, cut, broken), ""
 
 
-async def _read(stream, gzip: bool, most: int) -> tuple[bytes, bool]:
-    """At most `most` bytes, counted after unpacking, and whether there was more."""
+async def _read(stream, most: int) -> tuple[bytes, bool, bool]:
+    """At most `most` bytes, whether there was more, and whether it broke off."""
     body = bytearray()
-    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzip else None
+    try:
+        async for piece in stream:
+            body += piece
+            if len(body) > most:
+                return bytes(body[:most]), True, False
+    except _BrokenOff:
+        return bytes(body), False, True
+    return bytes(body), False, False
+
+
+async def _unpacked(stream) -> AsyncIterator[bytes]:
+    """What was packed by gzip, in pieces of limited size, however small it was packed."""
+    unpack = None
+    begun = False
     async for piece in stream:
-        if unpack:
-            # Never more in memory than one byte over the limit.
-            piece = unpack.decompress(piece, most + 1 - len(body))
-        body += piece
-        if len(body) > most:
-            return bytes(body[:most]), True
-    return bytes(body), False
+        while piece:
+            if unpack is None:
+                # Several files in one count as one. Something else behind them does not count.
+                if begun and not piece.startswith(b"\x1f"):
+                    return
+                unpack, begun = zlib.decompressobj(16 + zlib.MAX_WBITS), True
+            out = unpack.decompress(piece, PIECE)
+            while out:
+                yield out
+                # What did not fit is still in there, even if all of the piece was taken.
+                out = unpack.decompress(unpack.unconsumed_tail, PIECE)
+            piece = unpack.unconsumed_tail
+            if unpack.eof:
+                piece, unpack = unpack.unused_data, None
+    # Without this, half a page would look like a whole one.
+    if unpack is not None:
+        raise _BrokenOff
