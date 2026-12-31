@@ -2,7 +2,7 @@
 
 A service that searches the web, fetches pages and reads PDF files, and gives their text to a program with a language model in it, over HTTP.
 
-- **Local and open:** it runs on your own machine, and needs no key and no account
+- **Local and open:** it runs on your own machine, and needs no key and no account. If you have [a key for a site](#keys-for-sites), it can use that
 - **Away from your files:** pages by strangers are read in a process of their own, and PDF files in a sandbox without network
 - **Never into your own network:** it fetches only public addresses, also after a redirect
 
@@ -21,7 +21,7 @@ What is missing is named, and the rest works without it.
 Needed: Linux, and [uv](https://docs.astral.sh/uv/) or `pipx`, with Python 3.11 or newer.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.1.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.2.0
 ```
 
 ### PDF files
@@ -48,9 +48,9 @@ cd ~/.local/share/searxng
 git clone --depth 1 https://github.com/searxng/searxng src
 python3 -m venv venv
 venv/bin/pip install -r src/requirements.txt -r src/requirements-server.txt
-curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/searxng/settings.yml
+curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.2.0/searxng/settings.yml
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/searxng.service
+curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.2.0/systemd/searxng.service
 systemctl --user daemon-reload
 systemctl --user enable --now searxng
 ```
@@ -65,7 +65,7 @@ Engines block programs now and then. The settings turn on several, and a result 
 
 ```
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.1.0/systemd/web-tool-service.service
+curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.2.0/systemd/web-tool-service.service
 systemctl --user daemon-reload
 systemctl --user enable --now web-tool-service
 ```
@@ -85,6 +85,7 @@ web-tool-service
 | `--port PORT` | Listen on another port of `127.0.0.1` than 7392. yoke finds it by itself |
 | `--searxng ADDRESS` | Where SearXNG is, on this machine, if not at `http://127.0.0.1:8888` |
 | `--languages LANGUAGES` | For OCR, such as `deu+eng` |
+| `--keys FILE` | Where [the keys for sites](#keys-for-sites) are, if not in `~/.config/web-tool-service/keys.toml` |
 
 For the service that starts with your login, run `systemctl --user edit web-tool-service`, and write the options in the file that opens. The empty line `ExecStart=` is needed:
 
@@ -95,6 +96,39 @@ ExecStart=%h/.local/bin/web-tool-service --languages deu+eng
 ```
 
 Then run `systemctl --user restart web-tool-service`.
+
+### Keys for sites
+
+Some sites give more, or anything at all, only with a key. Write those that you have into `~/.config/web-tool-service/keys.toml`, or in `$XDG_CONFIG_HOME` if you have set that. Nobody else may be able to read the file, or the service does not start:
+
+```
+mkdir -p ~/.config/web-tool-service
+touch ~/.config/web-tool-service/keys.toml
+chmod 600 ~/.config/web-tool-service/keys.toml
+```
+
+```toml
+[[sites]]
+host = "api.example.com"
+header = "Authorization"
+prefix = "Bearer"
+key = "invented-key-1234"
+
+[[sites]]
+host = "data.example.org"
+header = "X-Api-Key"
+key = "another-invented-key"
+```
+
+Then run `systemctl --user restart web-tool-service`, and begin a new dialog in yoke. The site says which header it wants. With the two entries, it gets `Authorization: Bearer invented-key-1234` or `X-Api-Key: another-invented-key`.
+
+- **A key goes only to exactly that host, and only by `https`,** at the usual port. `www.api.example.com` is another host. After a redirect to another one, it is not sent any more, also if that leads back
+- **A model never sees a key,** only the names of the sites that have one. If a site repeats the key in its answer, it is removed there. It is not in errors and not in the log
+- **You see it before a call:** yoke then asks `Let fetch_url send this to any site, with your key if it has one?`, with the address. The result says whether a key was sent
+- **What a key opens, the model can read,** and it goes to whoever runs the model. A call only reads (`GET`), but with some sites even that can do something, or cost money. Use a key that can do as little as possible
+- For a name and a password, use `header = "Authorization"`, `prefix = "Basic"`, and as `key` what `printf 'NAME:PASSWORD' | base64 -w0` gives. Some sites want their key as the name, without a password
+- A key that has to stand in the address cannot be used, as it would be in the logs of others, and shown to the model
+- At most 20 sites, and a key has at least 8 characters
 
 ## Use
 
@@ -125,12 +159,34 @@ curl -H "Authorization: Bearer $(jq -r .secret $server)" \
 
 **`"email"`, beside `"arguments"`, is optional.** The rules of some sites ask programs to say whom to write to, and Wikipedia refuses those that do not. The address goes only to [these sites](src/web_tool_service/net.py), Wikimedia's and that of the SEC, and only by `https`.
 
+**To look for something** in a long page or a large file, give up to 20 phrases as `find`:
+
+```
+"arguments": {"url": "https://example.com/list.csv", "find": ["annual report", "jose munoz", "lee ann"]}
+```
+
+```
+No line has all words of: "lee ann". Other spellings and transliterations were not looked for
+
+"annual report": 1 place
+line 48211: 48211;Report, annual;2024
+
+"jose munoz": 1 place
+line 50112: 50112;MUÑOZ, José;2024
+```
+
+- A line matches if it has all the words of a phrase, in any order, and also inside longer words. Case and accents do not matter. You get the first 10 places for each phrase. In a line of more than 2,000 characters, the words must be near each other, which the result says if nothing was found, and only what is around them is shown
+- **No match is no proof that a name is not there.** It can be written in another way (`Mueller` for `Müller`, `Yuri` for `Юрий`), have an initial or a slip in it, or stand on two lines
+- A file of plain text, CSV, JSON or XML is searched while it arrives, up to 500 MB and 150 seconds, also if it is packed by `gzip`. For HTML, the text of the first 5 MB is searched, or its source with `"raw": true`, and that also up to 500 MB. Of a PDF, the pages are searched that one call can read
+- A note says how much was searched. If that was not all, the result says `No line in the part that was searched has …`
+
 **What to expect**
 
 - A search takes about a second. A page takes 1 to 4, and at most 30
 - OCR takes 2 to 4 seconds for a page, and at most 5 pages are read at once. It can be wrong about names and numbers, and handwriting is mostly lost
 - Scripts of a page are not run, so a page made by them has little text. The result says so
-- Some sites refuse programs, with status 403
+- With `"raw": true` beside `"url"`, you get the source of a page as it is
+- Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. With 429, it says when to try again, if the site does
 - What a page says is text by a stranger. It can be wrong, or try to mislead a model
 - A search or an address can carry something private out. A program that lets a model choose them should show them to you first
 
@@ -151,8 +207,11 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 |---|---|
 | `no search engine answered`, with `timeout` for all | Your connection was probably gone for a moment. Try again after half a minute |
 | The same, with `CAPTCHA`, `access denied` or `too many requests` | The engines refuse you for now. Wait, or [update SearXNG](#update) |
+| `Nothing was found by …. Other engines did not answer` | Some engines found nothing, and those in the note failed. Try other words, or wait |
 | `SearXNG does not run at …` | Start it. If it was started just now, wait some seconds |
 | `SearXNG does not give JSON` | Its `settings.yml` needs `formats: [html, json]` under `search`, as [here](searxng/settings.yml) |
+| `cannot use the keys: …` in the log | There is a mistake in [the file with your keys](#keys-for-sites). The message says where, and the service starts once it is right |
+| `this tool is not what it was` in yoke | You have added the first key, or removed the last. Begin a new dialog |
 | `cannot use port 7392` | It runs already, or another program has the port. See `--port` |
 | `… is not installed` | Install [the programs for PDF files](#pdf-files), and start the service again |
 | `… cannot be reached (no such host)` | The address is wrong, or your connection was gone |
@@ -160,10 +219,10 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 
 ### Update
 
-**web-tool-service:** install the new version over the old one, with its number in place of `v0.1.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
+**web-tool-service:** install the new version over the old one, with its number in place of `v0.2.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.1.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.2.0
 systemctl --user restart web-tool-service
 ```
 
@@ -186,7 +245,7 @@ uv tool uninstall web-tool-service
 rm -rf ~/.local/share/searxng
 ```
 
-If you wrote options with `systemctl --user edit`, run `systemctl --user revert web-tool-service` first.
+If you have a file with keys, delete it too: `rm ~/.config/web-tool-service/keys.toml`. If you wrote options with `systemctl --user edit`, run `systemctl --user revert web-tool-service` first.
 
 ## Develop
 

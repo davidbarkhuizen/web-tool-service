@@ -5,22 +5,37 @@ is checked, and the connection goes to exactly the address that was checked."""
 
 import asyncio
 import ipaddress
+import math
 import re
 import socket
 import ssl
 import zlib
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from enum import Enum
+from typing import Protocol
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
 
 from .errors import ToolError
+from .keys import Key, Keys
 
 CONNECT_SECONDS = 5
 ALL_SECONDS = 30
 MOST_BYTES = 5_000_000
 MOST_PDF_BYTES = 50_000_000
+# The most that is unpacked at once.
+PIECE = 1 << 18
+# While a page is searched as it arrives, nothing of it is kept, so it can be much larger.
+MOST_SEARCHED = 500_000_000
+SEARCH_SECONDS = 150
+# How much of a page says what it is.
+START = 8_192
+GZIP = b"\x1f\x8b"
+PACKED = ("application/gzip", "application/x-gzip", "application/octet-stream")
 PDF = "application/pdf"
 REDIRECTS = 5
 
@@ -93,6 +108,10 @@ class _NoSuchHost(Exception):
     pass
 
 
+class _BrokenOff(Exception):
+    pass
+
+
 class _Checked(httpcore.AsyncNetworkBackend):
     """Connects only to public addresses. httpcore asks it for every connection."""
 
@@ -131,13 +150,58 @@ class _Checked(httpcore.AsyncNetworkBackend):
         await asyncio.sleep(seconds)
 
 
+class End(Enum):
+    """Why no more of a page was read."""
+
+    WHOLE = "there was no more"
+    OPEN = "the connection ended, and the site did not say whether that was all"
+    CUT = "it is larger than may be read"
+    BROKEN = "it broke off on its way"
+    LATE = "the time was over"
+    ENOUGH = "the search needs no more"
+
+
+class Search(Protocol):
+    """Gets a page as it arrives, if it wants that."""
+
+    def takes(self, start: bytes, content_type: str, charset: str | None) -> bool: ...
+
+    def feed(self, piece: bytes) -> None: ...
+
+    @property
+    def enough(self) -> bool: ...
+
+
 @dataclass
 class Page:
     url: str
     content_type: str
     charset: str | None
-    body: bytes
-    cut: bool
+    # None if a search got it.
+    body: bytes | None
+    # How many bytes were read, after unpacking, and why no more.
+    read: int
+    end: End
+    # The bytes of all of it, if the site says so, and whether that is packed by gzip.
+    size: int | None = None
+    packed: bool = False
+    # Whether a key was sent, or why not, if there is one for the site.
+    about_key: str | None = None
+
+    def part(self, why: str = "") -> str:
+        """How much of it was read."""
+        packed = ""
+        of = f" of {in_words(self.size)}" if self.size else ""
+        if of and self.packed:
+            of, packed = "", f". Packed, all of it has {in_words(self.size)}"
+        return f"{in_words(self.read)}{of}{why}{packed}"
+
+
+def in_words(size: int) -> str:
+    """Rounded up, so that more than a limit never looks like the limit."""
+    if size < 100_000:
+        return f"{math.ceil(size / 1_000)} kB"
+    return f"{math.ceil(size / 100_000) / 10}".removesuffix(".0") + " MB"
 
 
 def check_url(url: str) -> str:
@@ -173,6 +237,17 @@ def asks_for_email(url: str) -> bool:
     return asks and parts.scheme.lower() == "https"
 
 
+@dataclass
+class _Call:
+    # The address that the client gave.
+    asked: str
+    email: str | None
+    search: Search | None
+    limit: asyncio.Timeout
+    # For the address that the client gave, until it leads to another host.
+    key: Key | None
+
+
 class Fetcher:
     """What it is made with is only changed by tests. There is no setting for it."""
 
@@ -182,27 +257,32 @@ class Fetcher:
         allow: Callable[[Address], bool] = is_public,
         ssl_context: ssl.SSLContext | None = None,
         seconds: float = ALL_SECONDS,
+        search_seconds: float = SEARCH_SECONDS,
+        keys: Keys | None = None,
     ):
         self._resolve = resolve
         self._allow = allow
         self._ssl = ssl_context or ssl.create_default_context()
         self._seconds = seconds
+        self._search_seconds = search_seconds
+        self.keys = keys or Keys()
         self._few = asyncio.Semaphore(4)
 
-    async def fetch(self, url: str, email: str | None = None) -> Page:
+    async def fetch(self, url: str, email: str | None = None, search: Search | None = None) -> Page:
         url = check_url(url)
         try:
-            async with asyncio.timeout(self._seconds), self._few:
-                return await self._follow(url, email)
+            async with asyncio.timeout(self._seconds) as limit, self._few:
+                key = self.keys.key_for(url)
+                return await self._follow(url, _Call(url, email, search, limit, key))
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
 
-    async def _follow(self, url: str, email: str | None) -> Page:
+    async def _follow(self, url: str, call: _Call) -> Page:
         leads_on = "the page leads on to an address that is not followed"
         for _ in range(REDIRECTS + 1):
             host = urlsplit(url).hostname or ""
             try:
-                page, to = await self._get(url, email)
+                page, to = await self._get(url, call)
             except _NotPublic as error:
                 message = "this address cannot be fetched"
                 raise ToolError(422, "not_public", message, str(error)) from None
@@ -224,12 +304,14 @@ class Fetcher:
                 following = check_url(urljoin(url, to))
             except (ToolError, ValueError):
                 raise ToolError(502, "site_failed", leads_on, "a wrong address") from None
+            if call.key and call.key.is_in(following):
+                raise ToolError(502, "site_failed", leads_on, "it has the key in it")
             if urlsplit(url).scheme == "https" and urlsplit(following).scheme != "https":
                 raise ToolError(502, "site_failed", leads_on, "from https to http")
             url = following
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
 
-    async def _get(self, url: str, email: str | None) -> tuple[Page | None, str]:
+    async def _get(self, url: str, call: _Call) -> tuple[Page | None, str]:
         """A page, or where it leads."""
         parts = urlsplit(url)
         default = {"http": 80, "https": 443}[parts.scheme]
@@ -237,11 +319,17 @@ class Fetcher:
         asks = asks_for_email(url)
         headers = {
             "Host": host,
-            "User-Agent": "web-tool-service" + (f" ({email})" if asks and email else ""),
+            "User-Agent": "web-tool-service" + (f" ({call.email})" if asks and call.email else ""),
             "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.5",
             "Accept-Encoding": "gzip",
             "Connection": "close",
         }
+        # Once an address led to another host, the user has not seen where it goes. So the key
+        # is not sent any more, even if it leads back.
+        if call.key is not self.keys.key_for(url):
+            call.key = None
+        if call.key:
+            headers[call.key.header] = call.key.value
         limit = {"connect": CONNECT_SECONDS, "read": self._seconds, "write": CONNECT_SECONDS}
         # A pool for each request, so that nothing is left over from another one. It takes
         # no proxy from the environment.
@@ -258,34 +346,186 @@ class Fetcher:
             if answer.status in (301, 302, 303, 307, 308) and "location" in found:
                 return None, found["location"]
             if answer.status != 200:
-                name = parts.hostname
-                message = f"{name} answered with status {answer.status}"
-                if answer.status in (401, 403, 429):
-                    message += ". Do not try again"
+                message = _refusal(url, call.asked, answer.status, found.get("retry-after", ""))
+                about_key = self._about_key(url, call)
+                if about_key and answer.status in (401, 403):
+                    message += f". {about_key.capitalize()}"
                 detail = None
-                if asks and not email:
+                if asks and not call.email:
                     detail = "it asks programs for an email address, and none is set"
                 raise ToolError(502, "site_failed", message, detail)
             encoding = found.get("content-encoding", "identity").strip().lower()
             if encoding not in ("identity", "gzip", "x-gzip", ""):
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
             kind, _, rest = found.get("content-type", "").partition(";")
-            pdf = kind.strip().lower() == PDF
-            most = MOST_PDF_BYTES if pdf else MOST_BYTES
-            body, cut = await _read(answer.aiter_stream(), "gzip" in encoding, most)
-        charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
-        return Page(url, kind.strip().lower(), charset and charset[1], body, cut), ""
+            kind = kind.strip().lower()
+            charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
+            charset = charset and charset[1]
+            packed = "gzip" in encoding
+            length = found.get("content-length", "")
+            # In parts, the page ends where they do, whatever its length is said to be.
+            sized = re.fullmatch(r"[0-9]{1,15}", length) and "transfer-encoding" not in found
+            stream = answer.aiter_stream()
+            if packed:
+                stream = _unpacked(stream)
+            start, stream = await _peek(stream)
+            if start.startswith(GZIP):
+                # A file that is packed itself. What is in it says what it is.
+                packed, kind = True, "" if kind in PACKED else kind
+                start, stream = await _peek(_unpacked(stream))
+            search = call.search
+            if search and not is_pdf(kind, start) and search.takes(start, kind, charset):
+                body = None
+                read, end = await self._pour(stream, search, call.limit)
+            else:
+                body, end = await _read(stream, kind)
+                read = len(body)
+            if end is End.WHOLE and not (packed or length or "transfer-encoding" in found):
+                end = End.OPEN
+        size = int(length) if sized else None
+        about_key = self._about_key(url, call)
+        return Page(url, kind, charset, body, read, end, size, packed, about_key), ""
+
+    def _about_key(self, url: str, call: _Call) -> str | None:
+        if call.key:
+            return "the key for this site was sent"
+        if not self.keys.has(url):
+            return None
+        if url == call.asked:
+            return "no key was sent, as that needs https and the usual port"
+        return "no key was sent, as another address led there"
+
+    async def _pour(self, stream, search: Search, limit: asyncio.Timeout) -> tuple[int, End]:
+        """Gives a page to a search as it arrives. What was searched counts, however it ends."""
+        now = asyncio.get_running_loop().time
+        until = now() + self._search_seconds
+        # The last piece may still be searched then.
+        limit.reschedule(until + 10)
+        read = 0
+        try:
+            while now() < until:
+                async with asyncio.timeout_at(until):
+                    piece = await anext(stream, None)
+                if piece is None:
+                    return read, End.WHOLE
+                room = MOST_SEARCHED - read
+                read += len(piece[:room])
+                # In a thread, so that other calls go on.
+                await asyncio.to_thread(search.feed, piece[:room])
+                if search.enough:
+                    return read, End.ENOUGH
+                if len(piece) > room:
+                    return read, End.CUT
+        except TimeoutError:
+            return read, End.LATE
+        except (_BrokenOff, zlib.error, OSError):
+            return read, End.BROKEN
+        except (httpcore.TimeoutException, httpcore.NetworkError, httpcore.ProtocolError):
+            return read, End.BROKEN
+        return read, End.LATE
 
 
-async def _read(stream, gzip: bool, most: int) -> tuple[bytes, bool]:
-    """At most `most` bytes, counted after unpacking, and whether there was more."""
+def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
+    message = _short(asked, 150)
+    if url != asked:
+        # Only the host, as the rest of that address is by a stranger.
+        message += f" leads on to {_short(urlsplit(url).hostname or '', 50)}, which"
+    message += f" answered with status {status}"
+    wait = wait_in_words(retry_after, datetime.now(UTC))
+    if status in (401, 403):
+        message += ", so it refuses this. Do not try this address again"
+        message += ". Others of the site may work"
+    elif status == 429:
+        again = "It does not say when to try again. Wait some minutes"
+        message += ": too many requests. " + (f"Try again in {wait}" if wait else again)
+    elif status == 503 and wait:
+        message += f". Try again in {wait}"
+    return message
+
+
+def _short(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most] + "…"
+
+
+def wait_in_words(retry_after: str, now: datetime) -> str | None:
+    """The header has seconds or a date. What is longer than a year is no help."""
+    if re.fullmatch(r"[0-9]{1,8}", retry_after):
+        seconds = int(retry_after)
+    else:
+        try:
+            date = parsedate_to_datetime(retry_after)
+        except (ValueError, OverflowError):
+            return None
+        # Without a time zone, it is UTC.
+        date = date if date.tzinfo else date.replace(tzinfo=UTC)
+        seconds = math.ceil((date - now).total_seconds())
+    for size, name in ((86_400, "days"), (3_600, "hours"), (60, "minutes")):
+        # So that none of them is ever 1.
+        if seconds > size * 1.5:
+            return f"{math.ceil(seconds / size)} {name}" if seconds <= 366 * 86_400 else None
+    return f"{seconds} seconds" if seconds > 5 else "a few seconds"
+
+
+def is_pdf(kind: str, body: bytes | bytearray) -> bool:
+    """Some sites call a PDF something else."""
+    return kind == PDF or body.startswith(b"%PDF-")
+
+
+async def _peek(stream) -> tuple[bytes, AsyncIterator[bytes]]:
+    """How a page starts, and all of it."""
+    start = bytearray()
+    broken = False
+    try:
+        async for piece in stream:
+            start += piece
+            if len(start) >= START:
+                break
+    except _BrokenOff:
+        broken = True
+
+    async def whole():
+        yield bytes(start)
+        if broken:
+            raise _BrokenOff
+        async for piece in stream:
+            yield piece
+
+    return bytes(start), whole()
+
+
+async def _read(stream, kind: str) -> tuple[bytes, End]:
+    """The body up to its limit."""
     body = bytearray()
-    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzip else None
+    try:
+        async for piece in stream:
+            body += piece
+            most = MOST_PDF_BYTES if is_pdf(kind, body) else MOST_BYTES
+            if len(body) > most:
+                return bytes(body[:most]), End.CUT
+    except _BrokenOff:
+        return bytes(body), End.BROKEN
+    return bytes(body), End.WHOLE
+
+
+async def _unpacked(stream) -> AsyncIterator[bytes]:
+    """What was packed by gzip, in pieces of limited size, however small it was packed."""
+    unpack = None
+    begun = False
     async for piece in stream:
-        if unpack:
-            # Never more in memory than one byte over the limit.
-            piece = unpack.decompress(piece, most + 1 - len(body))
-        body += piece
-        if len(body) > most:
-            return bytes(body[:most]), True
-    return bytes(body), False
+        while piece:
+            if unpack is None:
+                # Several files in one count as one. Something else behind them does not count.
+                if begun and not piece.startswith(b"\x1f"):
+                    return
+                unpack, begun = zlib.decompressobj(16 + zlib.MAX_WBITS), True
+            out = unpack.decompress(piece, PIECE)
+            while out:
+                yield out
+                # What did not fit is still in there, even if all of the piece was taken.
+                out = unpack.decompress(unpack.unconsumed_tail, PIECE)
+            piece = unpack.unconsumed_tail
+            if unpack.eof:
+                piece, unpack = unpack.unused_data, None
+    # Without this, half a page would look like a whole one.
+    if unpack is not None:
+        raise _BrokenOff

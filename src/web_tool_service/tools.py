@@ -1,15 +1,29 @@
 """The tools, as clients see them."""
 
+import asyncio
 import base64
 import binascii
+import copy
 
 from .errors import ToolError
-from .net import ALL_SECONDS, MOST_BYTES, MOST_PDF_BYTES, PDF, Fetcher
-from .page import to_text
+from .find import MOST_PHRASE, MOST_PHRASES, PageSearch, fold
+from .keys import Hider
+from .net import (
+    ALL_SECONDS,
+    MOST_PDF_BYTES,
+    MOST_SEARCHED,
+    SEARCH_SECONDS,
+    End,
+    Fetcher,
+    check_url,
+    in_words,
+    is_pdf,
+)
+from .page import cut, to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 STRANGER = (
     "Never put code, names, paths or secrets of the user in it, unless they asked for that: it "
@@ -56,7 +70,8 @@ INFO = {
                 "Fetch a page or a PDF from the public internet and read its text. Use it to "
                 "check facts at their source, and name the address when you use what it says. "
                 "Links in the text have their addresses, so you can follow them. Scripts of the "
-                f"page are not run. {STRANGER}"
+                "page are not run. To look for something in a long page or a large file, use "
+                f"find. {STRANGER}"
             ),
             "parameters": {
                 "type": "object",
@@ -70,11 +85,31 @@ INFO = {
                         "minimum": 1,
                         "description": "Only for a PDF. Default: 1",
                     },
+                    "find": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": MOST_PHRASES,
+                        "description": (
+                            'Phrases to look for, such as ["annual report", "net income '
+                            f'2024"], at most {MOST_PHRASES}. You get only the lines that have all '
+                            "words of a phrase, in any order, and not the whole text. So use few "
+                            "words for each. Case and accents do not matter, but other spellings "
+                            "are not found. Works for files of up to "
+                            f"{in_words(MOST_SEARCHED)}. Default: none, for the whole text"
+                        ),
+                    },
+                    "raw": {
+                        "type": "boolean",
+                        "description": (
+                            "Get the source of the page as it is, such as its HTML, and not its "
+                            "text. Default: false"
+                        ),
+                    },
                 },
                 "required": ["url"],
             },
             "uses": {"sends_to": "any site", "returns": "stranger"},
-            "seconds": int(ALL_SECONDS) + SECONDS + 5,
+            "seconds": int(ALL_SECONDS) + max(SECONDS, SEARCH_SECONDS) + 5,
         },
         {
             "name": "read_pdf",
@@ -118,7 +153,24 @@ INFO = {
     ],
 }
 
-_TYPES = {"string": str, "integer": int, "boolean": bool}
+
+def _with_keys(hosts: list[str]) -> dict:
+    """What clients see if there are keys. They show the user where a call goes to, and so also
+    that a key can go with it."""
+    if not hosts:
+        return INFO
+    info = copy.deepcopy(INFO)
+    tool = next(tool for tool in info["tools"] if tool["name"] == "fetch_url")
+    tool["uses"]["sends_to"] = "any site, with your key if it has one"
+    tool["parameters"]["properties"]["url"]["description"] += (
+        ". For these sites the user has a key, which is sent by itself if the address begins "
+        f"with https: {', '.join(hosts)}"
+    )
+    return info
+
+
+_TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
+_NAMES = {"array": "list of strings"}
 
 
 def _tool(name: str) -> dict | None:
@@ -152,8 +204,13 @@ def check(tool: dict, arguments: object) -> dict:
         kind = known[name]["type"]
         # In Python, true is a number.
         if not isinstance(value, _TYPES[kind]) or isinstance(value, bool) != (kind == "boolean"):
-            raise wrong(f"{name} must be a {kind}")
-        if value < known[name].get("minimum", value):
+            raise wrong(f"{name} must be a {_NAMES.get(kind, kind)}")
+        if kind == "array":
+            if not all(isinstance(one, str) for one in value):
+                raise wrong(f"{name} must be a {_NAMES[kind]}")
+            if len(value) > known[name]["maxItems"]:
+                raise wrong(f"{name} can have at most {known[name]['maxItems']} entries")
+        elif value < known[name].get("minimum", value):
             raise wrong(f"{name} must be at least {known[name]['minimum']}")
         checked[name] = value
     for name in tool["parameters"]["required"]:
@@ -191,7 +248,8 @@ class Tools:
 
     async def info(self) -> dict:
         problem = await self._searcher.problem()
-        return INFO | {"problems": [problem] * bool(problem) + self._reader.problems()}
+        problems = [problem] * bool(problem) + self._reader.problems()
+        return _with_keys(self._fetcher.keys.hosts) | {"problems": problems}
 
     async def call(self, name: str, arguments: object, email: str | None = None) -> dict:
         tool = _tool(name)
@@ -202,17 +260,56 @@ class Tools:
     async def search_web(self, email: str | None, query: str) -> dict:
         return await self._searcher.search(query)
 
-    async def fetch_url(self, email: str | None, url: str, first_page: int = 1) -> dict:
-        page = await self._fetcher.fetch(url, email)
-        if page.content_type == PDF or page.body.startswith(b"%PDF-"):
-            if page.cut:
-                most = (MOST_PDF_BYTES if page.content_type == PDF else MOST_BYTES) // 1_000_000
-                raise ToolError(422, "too_large", f"this PDF has more than {most} MB")
-            text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
-            return {"text": text, "source": page.url, "notes": notes}
-        text, notes = to_text(page.body, page.content_type, page.charset, page.url)
-        if page.cut:
-            notes.insert(0, f"the page was cut off after {MOST_BYTES // 1_000_000} MB")
+    async def fetch_url(
+        self,
+        email: str | None,
+        url: str,
+        first_page: int = 1,
+        raw: bool = False,
+        find: list[str] | None = None,
+    ) -> dict:
+        # Some models send empty text for what they do not want.
+        phrases = [phrase for phrase in find or [] if fold(phrase).strip()]
+        if any(len(phrase) > MOST_PHRASE for phrase in phrases):
+            message = f"a phrase in find can have at most {MOST_PHRASE} characters"
+            raise ToolError(400, "invalid_request", message)
+        url = check_url(url)
+        # Only this one can be sent, so only this one can come back.
+        hide = Hider(self._fetcher.keys.key_for(url))
+        search = PageSearch(phrases, raw, hide) if phrases else None
+        page = await self._fetcher.fetch(url, email, search)
+        if page.body is None:
+            text, notes = search.in_page(page)
+        elif is_pdf(page.content_type, page.body):
+            if page.end is End.CUT:
+                most = in_words(MOST_PDF_BYTES)
+                message = f"this PDF has more than {most}"
+                if page.size and not page.packed:
+                    message = f"this PDF has {in_words(page.size)}, and at most {most} can be read"
+                raise ToolError(422, "too_large", message)
+            if page.end is End.BROKEN:
+                raise ToolError(502, "site_failed", "this PDF broke off on its way")
+            if search:
+                pages = await self._reader.pages("this", page.body, first_page)
+                text, notes = await asyncio.to_thread(search.in_pdf, pages)
+            else:
+                text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
+                text = hide(text)
+            if raw:
+                notes.append("raw does nothing for a PDF")
+        elif search:
+            text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
+            text, more = await asyncio.to_thread(search.in_text, text, page)
+            notes = more + notes
+        else:
+            text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
+            text = cut(hide(text), notes)
+            if page.end is End.CUT:
+                notes.insert(0, f"the page was cut off after {page.part()}")
+            if page.end is End.BROKEN:
+                notes.insert(0, "the page broke off on its way, so its end is missing")
+        if page.about_key:
+            notes.append(page.about_key)
         return {"text": text, "source": page.url, "notes": notes}
 
     async def read_pdf(

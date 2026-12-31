@@ -25,25 +25,47 @@ _BLOCKS = {
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "legend",
     "main", "nav", "ol", "p", "section", "summary", "table", "ul", "caption",
 }  # fmt: skip
+# Python has them, but they are not for pages, and fail or are slow.
+_NO_ENCODINGS = {"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape", "utf-32"}
 _HEADINGS = {f"h{n}": "#" * n + " " for n in range(1, 7)}
 
 
-def to_text(body: bytes, content_type: str, charset: str | None, url: str) -> tuple[str, list[str]]:
-    """The text, and what the model has to know about it."""
+def cut(text: str, notes: list[str]) -> str:
+    """As much of a text as is given, which the notes then say."""
+    if len(text) > MOST_CHARACTERS:
+        notes.append(f"the text was cut off after {MOST_CHARACTERS} characters")
+    return text[:MOST_CHARACTERS]
+
+
+def to_text(
+    body: bytes, content_type: str, charset: str | None, url: str, raw: bool = False
+) -> tuple[str, list[str]]:
+    """The text, or with `raw` the source, and what the model has to know about it. It can be
+    longer than what is given."""
     kind = content_type or _guess(body)
+    if decoder := decoder_for(body, content_type, charset, raw):
+        return decoder.decode(body, True), []
     if kind in HTML:
-        text, notes = _from_html(_decode(body, charset, meta=True), url)
-    elif _is_text(kind):
-        text, notes = _decode(body, charset, meta=False), []
+        source = body.decode(_encoding(body, charset, meta=True), "replace")
+        text, notes = _from_html(source, url)
     else:
         # The type is by a stranger, so it is only named if it looks like one.
         known = re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,60}", kind)
         what = kind if known else "of an unknown type"
         raise ToolError(422, "no_text", f"this is {what}, and has no text to read")
-    if len(text) > MOST_CHARACTERS:
-        text = text[:MOST_CHARACTERS]
-        notes.append(f"the text was cut off after {MOST_CHARACTERS} characters")
     return text, notes
+
+
+def decoder_for(
+    start: bytes, content_type: str, charset: str | None, raw: bool
+) -> codecs.IncrementalDecoder | None:
+    """For a page whose bytes are its text, by how it starts. None for others, such as HTML
+    without `raw`, which can only be read as a whole."""
+    kind = content_type or _guess(start)
+    if not (raw if kind in HTML else _is_text(kind) or (raw and _guess(start))):
+        return None
+    name = _encoding(start, charset, meta=kind in HTML)
+    return codecs.getincrementaldecoder(name)("replace")
 
 
 def _guess(body: bytes) -> str:
@@ -61,7 +83,8 @@ def _is_text(kind: str) -> bool:
     )
 
 
-def _decode(body: bytes, charset: str | None, meta: bool) -> str:
+def _encoding(body: bytes, charset: str | None, meta: bool) -> str:
+    """By the start of a page. Always one that can decode anything, if errors are replaced."""
     names = [charset]
     for mark, name in (
         (codecs.BOM_UTF8, "utf-8-sig"),
@@ -74,15 +97,20 @@ def _decode(body: bytes, charset: str | None, meta: bool) -> str:
         found := re.search(rb"<meta[^>]+charset\s*=\s*[\"']?([\w.:-]+)", body[:4096], re.I)
     ):  # noqa: E501
         names.append(found[1].decode("ascii"))
+    if found := re.match(rb"<\?xml[^>]+encoding\s*=\s*[\"']([\w.:-]+)", body[:200]):
+        names.append(found[1].decode("ascii"))
     for name in names:
         try:
-            if name and codecs.lookup(name)._is_text_encoding:
-                # On the web, latin-1 has always meant this.
-                name = "cp1252" if codecs.lookup(name).name in ("iso8859-1", "ascii") else name
-                return body.decode(name, "replace")
-        except (LookupError, UnicodeError):
+            known = codecs.lookup(name or "")
+        except (LookupError, UnicodeError, ValueError):
             continue
-    return body.decode("utf-8", "replace")
+        # On the web, latin-1 has always meant this.
+        name = "cp1252" if known.name in ("iso8859-1", "ascii") else known.name
+        if name == "utf-16" and not body.startswith((b"\xff\xfe", b"\xfe\xff")):
+            name = "utf-16-le"
+        if known._is_text_encoding and name not in _NO_ENCODINGS:
+            return name
+    return "utf-8"
 
 
 def _from_html(source: str, url: str) -> tuple[str, list[str]]:
