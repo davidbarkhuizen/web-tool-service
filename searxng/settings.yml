@@ -17,8 +17,11 @@ outgoing:
   request_timeout: 6.0
 
 # In a trial on 31 December 2026, these three answered every time. Brave, Qwant
-# and Yep refused, and DuckDuckGo, which is on by default, did so mostly.
+# and Yep refused, and DuckDuckGo, which is on by default, did so mostly. So it
+# is off here.
 engines:
+  - name: duckduckgo
+    disabled: true
   - name: bing
     disabled: false
   - name: yahoo

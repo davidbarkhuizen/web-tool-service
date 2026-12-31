@@ -113,7 +113,7 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 | Memory | About 93 MB |
 
 - **Nearly all results came from only two engines,** Google CSE and DuckDuckGo. If both block the user, nothing is left
-- **So more were tried on the same day** [T], with 15 of the questions. Bing, Yahoo and Mwmbl answered each time, and are on in [the settings](../searxng/settings.yml). Brave, Qwant and Yep refused from the start. DuckDuckGo now wanted a CAPTCHA 12 times of 15. The expected site was in the first 3 results for 14 of 15, after 0.9 s in the middle
+- **So more were tried on the same day** [T], with 15 of the questions. Bing, Yahoo and Mwmbl answered each time, and are on in [the settings](../searxng/settings.yml). Brave, Qwant and Yep refused from the start. DuckDuckGo now wanted a CAPTCHA 12 times of 15, and is off in the settings since. The expected site was in the first 3 results for 14 of 15, after 0.9 s in the middle
 - **It was a short trial.** It says nothing about hundreds of searches in a day
 - **While the connection was bad,** in a run before that, both engines timed out, and SearXNG left them out for a while. The answer was an empty list, which is why `search_failed` exists
 - JSON is off in SearXNG by default, and has to be turned on under `search: formats:`
