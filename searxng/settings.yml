@@ -12,6 +12,10 @@ server:
   # searxng.service sets another one at each start.
   secret_key: "from SEARXNG_SECRET"
 
+# The first search after a start takes 2 to 3 seconds, and the usual limit is 3.
+outgoing:
+  request_timeout: 6.0
+
 # In a trial on 31 December 2026, these three answered every time. Brave, Qwant
 # and Yep refused, and DuckDuckGo, which is on by default, did so mostly.
 engines:
