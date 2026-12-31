@@ -20,6 +20,8 @@ from .errors import ToolError
 CONNECT_SECONDS = 5
 ALL_SECONDS = 30
 MOST_BYTES = 5_000_000
+MOST_PDF_BYTES = 50_000_000
+PDF = "application/pdf"
 REDIRECTS = 5
 
 # Sites whose rules ask programs to say whom to write to. Only they get the user's address.
@@ -267,21 +269,23 @@ class Fetcher:
             encoding = found.get("content-encoding", "identity").strip().lower()
             if encoding not in ("identity", "gzip", "x-gzip", ""):
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
-            body, cut = await _read(answer.aiter_stream(), "gzip" in encoding)
-        kind, _, rest = found.get("content-type", "").partition(";")
+            kind, _, rest = found.get("content-type", "").partition(";")
+            pdf = kind.strip().lower() == PDF
+            most = MOST_PDF_BYTES if pdf else MOST_BYTES
+            body, cut = await _read(answer.aiter_stream(), "gzip" in encoding, most)
         charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
         return Page(url, kind.strip().lower(), charset and charset[1], body, cut), ""
 
 
-async def _read(stream, gzip: bool) -> tuple[bytes, bool]:
-    """At most MOST_BYTES, counted after unpacking, and whether there was more."""
+async def _read(stream, gzip: bool, most: int) -> tuple[bytes, bool]:
+    """At most `most` bytes, counted after unpacking, and whether there was more."""
     body = bytearray()
     unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzip else None
     async for piece in stream:
         if unpack:
             # Never more in memory than one byte over the limit.
-            piece = unpack.decompress(piece, MOST_BYTES + 1 - len(body))
+            piece = unpack.decompress(piece, most + 1 - len(body))
         body += piece
-        if len(body) > MOST_BYTES:
-            return bytes(body[:MOST_BYTES]), True
+        if len(body) > most:
+            return bytes(body[:most]), True
     return bytes(body), False

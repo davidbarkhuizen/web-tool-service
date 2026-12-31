@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import signal
 import socket
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import uvicorn
 
+from .pdf import LANGUAGES, Reader
+from .search import ADDRESS, Searcher
 from .server import make_app
 from .tools import INFO, VERSION, Tools
 
@@ -69,7 +72,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="web-tool-service", description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help=f"on 127.0.0.1. Default: {PORT}")
     parser.add_argument("--version", action="version", version=VERSION)
-    port = parser.parse_args().port
+    parser.add_argument(
+        "--searxng", default=ADDRESS, metavar="ADDRESS",
+        help=f"where SearXNG is, on this machine. Default: {ADDRESS}",
+    )  # fmt: skip
+    parser.add_argument(
+        "--languages", default=LANGUAGES, metavar="LANGUAGES",
+        help="for OCR, such as deu+eng, each with its package. Default: eng",
+    )  # fmt: skip
+    options = parser.parse_args()
+    port = options.port
+    if not re.fullmatch(r"[A-Za-z][A-Za-z_]*(\+[A-Za-z][A-Za-z_]*)*", options.languages):
+        parser.error("--languages must be names such as deu+eng")
+    try:
+        searcher = Searcher(options.searxng)
+    except ValueError as error:
+        parser.error(f"--searxng {error}")
+    tools = Tools(searcher=searcher, reader=Reader(languages=options.languages))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # uvicorn ends by sending itself the signal again. Without this, that would leave the file.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -84,7 +103,7 @@ def main() -> None:
         listener.listen(128)
         secret = secrets.token_hex(32)
         config = uvicorn.Config(
-            make_app(secret, port, Tools()),
+            make_app(secret, port, tools),
             log_level="warning",
             access_log=False,
             server_header=False,

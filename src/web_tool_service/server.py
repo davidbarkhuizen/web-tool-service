@@ -13,9 +13,12 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .errors import ToolError
-from .tools import INFO, Tools
+from .pdf import MOST_BYTES
+from .tools import Tools, takes_files
 
 MOST_REQUEST = 1_000_000
+# In base64, 3 bytes become 4.
+MOST_FILE_REQUEST = MOST_BYTES // 3 * 4 + MOST_REQUEST
 
 EMAIL = r"(?=.{3,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+"
 
@@ -55,12 +58,12 @@ def _answer(error: ToolError) -> JSONResponse:
     return JSONResponse(error.as_json(), error.status)
 
 
-async def _body(request: Request) -> dict:
+async def _body(request: Request, most: int) -> dict:
     body = bytearray()
     async for piece in request.stream():
         body += piece
-        if len(body) > MOST_REQUEST:
-            raise ToolError(413, "too_large", f"a request can have {MOST_REQUEST} bytes")
+        if len(body) > most:
+            raise ToolError(413, "too_large", f"a request can have {most} bytes")
     try:
         value = json.loads(body)
     except (ValueError, RecursionError):
@@ -96,13 +99,13 @@ async def _unless_gone(request: Request, work):
 
 def make_app(secret: str, port: int, tools: Tools) -> Access:
     async def info(request: Request) -> JSONResponse:
-        return JSONResponse(INFO)
+        return JSONResponse(await tools.info())
 
     async def call(request: Request) -> JSONResponse:
         name = request.path_params["tool"]
         begin = time.monotonic()
         try:
-            body = await _body(request)
+            body = await _body(request, MOST_FILE_REQUEST if takes_files(name) else MOST_REQUEST)
             result = await _unless_gone(
                 request, tools.call(name, body["arguments"], body.get("email"))
             )
