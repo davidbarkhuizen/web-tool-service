@@ -1,0 +1,261 @@
+"""Fetches from the public internet, and from nowhere else.
+
+The service stands inside the user's network. So names are looked up here, every address
+is checked, and the connection goes to exactly the address that was checked."""
+
+import asyncio
+import ipaddress
+import re
+import socket
+import ssl
+import zlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
+
+import httpcore
+
+from .errors import ToolError
+
+CONNECT_SECONDS = 5
+ALL_SECONDS = 30
+MOST_BYTES = 5_000_000
+REDIRECTS = 5
+LONGEST_URL = 1_000
+
+# How many addresses of a name are tried.
+TRIES = 3
+
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+Resolve = Callable[[str, int], Awaitable[list[str]]]
+
+# IPv6 networks with an IPv4 address at the end, through which one could be reached.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_COMPATIBLE = ipaddress.ip_network("::/96")
+_NEVER = [
+    ipaddress.ip_network(net)
+    for net in ("100.64.0.0/10", "192.0.0.0/24", "192.88.99.0/24", "fec0::/10", "64:ff9b:1::/48")
+]
+
+
+def is_public(address: Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        inner = address.ipv4_mapped or address.sixtofour
+        if inner is None and address in _NAT64:
+            inner = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        if inner is not None:
+            return is_public(inner)
+        # A name for a tunnel, with the addresses of both its ends.
+        if address.teredo is not None or address in _COMPATIBLE:
+            return False
+    if any(address.version == net.version and address in net for net in _NEVER):
+        return False
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_unspecified
+    )
+
+
+async def look_up(host: str, port: int) -> list[str]:
+    loop = asyncio.get_running_loop()
+    found = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(entry[4][0]) for entry in found))
+
+
+class _NotPublic(Exception):
+    pass
+
+
+class _NoSuchHost(Exception):
+    pass
+
+
+class _Checked(httpcore.AsyncNetworkBackend):
+    """Connects only to public addresses. httpcore asks it for every connection."""
+
+    def __init__(self, resolve: Resolve, allow: Callable[[Address], bool]):
+        self._resolve = resolve
+        self._allow = allow
+        self._inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self, host, port, timeout=None, local_address=None, socket_options=None
+    ) -> httpcore.AsyncNetworkStream:
+        try:
+            # An address in brackets has them removed already.
+            found = await self._resolve(host, port)
+            addresses = [ipaddress.ip_address(text.split("%")[0]) for text in found]
+        except (OSError, UnicodeError, ValueError):
+            raise _NoSuchHost from None
+        if not addresses:
+            raise _NoSuchHost
+        # One that is not public spoils all: the name may be made to find it.
+        for address in addresses:
+            if not self._allow(address):
+                raise _NotPublic(f"{host} is {address}")
+        for number, address in enumerate(addresses[:TRIES], 1):
+            try:
+                return await self._inner.connect_tcp(str(address), port, timeout=timeout)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if number == min(len(addresses), TRIES):
+                    raise
+        raise AssertionError
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise _NotPublic("a socket")
+
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+@dataclass
+class Page:
+    url: str
+    content_type: str
+    charset: str | None
+    body: bytes
+    cut: bool
+
+
+def check_url(url: str) -> str:
+    """The address as it is requested, without what follows #."""
+    wrong = ToolError(
+        422, "bad_url", "url must be a whole address, such as https://example.com/page"
+    )
+    if len(url) > LONGEST_URL:
+        raise ToolError(422, "bad_url", f"url can have at most {LONGEST_URL} characters")
+    # What is requested must be what the user saw. So nothing is repaired.
+    if not re.fullmatch(r"https?://[!-~]+", url, re.IGNORECASE) or "\\" in url:
+        raise wrong
+    url = url.partition("#")[0]
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise wrong from None
+    if "@" in parts.netloc:
+        raise ToolError(422, "bad_url", "url must not have a user name or password")
+    named = host and re.fullmatch(r"[a-z0-9_]([a-z0-9._-]*[a-z0-9_.])?", host)
+    numbered = host and parts.netloc.startswith("[") and re.fullmatch(r"[0-9a-f:.]+", host)
+    if not (named or numbered) or port == 0:
+        raise wrong
+    return url
+
+
+class Fetcher:
+    """All but `contact` is only changed by tests. There is no setting for it."""
+
+    def __init__(
+        self,
+        resolve: Resolve = look_up,
+        allow: Callable[[Address], bool] = is_public,
+        ssl_context: ssl.SSLContext | None = None,
+        seconds: float = ALL_SECONDS,
+        contact: str | None = None,
+    ):
+        self._agent = "web-tool-service" + (f" ({contact})" if contact else "")
+        self._resolve = resolve
+        self._allow = allow
+        self._ssl = ssl_context or ssl.create_default_context()
+        self._seconds = seconds
+        self._few = asyncio.Semaphore(4)
+
+    async def fetch(self, url: str) -> Page:
+        url = check_url(url)
+        try:
+            async with asyncio.timeout(self._seconds), self._few:
+                return await self._follow(url)
+        except TimeoutError:
+            raise ToolError(504, "timeout", "no answer in time") from None
+
+    async def _follow(self, url: str) -> Page:
+        leads_on = "the page leads on to an address that is not followed"
+        for _ in range(REDIRECTS + 1):
+            host = urlsplit(url).hostname or ""
+            try:
+                page, to = await self._get(url)
+            except _NotPublic as error:
+                message = "this address cannot be fetched"
+                raise ToolError(422, "not_public", message, str(error)) from None
+            except _NoSuchHost:
+                detail = "no such host"
+                raise ToolError(502, "site_failed", f"{host} cannot be reached", detail) from None
+            except (httpcore.ConnectTimeout, httpcore.ReadTimeout, httpcore.WriteTimeout):
+                raise ToolError(504, "timeout", f"no answer from {host} in time") from None
+            except (httpcore.NetworkError, httpcore.ProtocolError, OSError) as error:
+                certificate = isinstance(error.__context__, ssl.SSLCertVerificationError)
+                certificate = certificate or "CERTIFICATE_VERIFY" in str(error)
+                detail = "its certificate is not valid" if certificate else "no connection"
+                raise ToolError(502, "site_failed", f"{host} cannot be reached", detail) from None
+            except zlib.error:
+                raise ToolError(502, "site_failed", f"{host} sent a damaged page") from None
+            if page is not None:
+                return page
+            try:
+                following = check_url(urljoin(url, to))
+            except (ToolError, ValueError):
+                raise ToolError(502, "site_failed", leads_on, "a wrong address") from None
+            if urlsplit(url).scheme == "https" and urlsplit(following).scheme != "https":
+                raise ToolError(502, "site_failed", leads_on, "from https to http")
+            url = following
+        raise ToolError(502, "site_failed", leads_on, "too many redirects")
+
+    async def _get(self, url: str) -> tuple[Page | None, str]:
+        """A page, or where it leads."""
+        parts = urlsplit(url)
+        default = {"http": 80, "https": 443}[parts.scheme]
+        host = parts.netloc.lower().removesuffix(f":{default}")
+        headers = {
+            "Host": host,
+            "User-Agent": self._agent,
+            "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.5",
+            "Accept-Encoding": "gzip",
+            "Connection": "close",
+        }
+        limit = {"connect": CONNECT_SECONDS, "read": self._seconds, "write": CONNECT_SECONDS}
+        # A pool for each request, so that nothing is left over from another one. It takes
+        # no proxy from the environment.
+        async with (
+            httpcore.AsyncConnectionPool(
+                ssl_context=self._ssl, network_backend=_Checked(self._resolve, self._allow)
+            ) as pool,
+            pool.stream("GET", url, headers=headers, extensions={"timeout": limit}) as answer,
+        ):
+            found = {
+                name.decode("latin-1").lower(): value.decode("latin-1")
+                for name, value in reversed(answer.headers)
+            }
+            if answer.status in (301, 302, 303, 307, 308) and "location" in found:
+                return None, found["location"]
+            if answer.status != 200:
+                name = parts.hostname
+                message = f"{name} answered with status {answer.status}"
+                if answer.status in (401, 403, 429):
+                    message += ". Do not try again"
+                raise ToolError(502, "site_failed", message)
+            encoding = found.get("content-encoding", "identity").strip().lower()
+            if encoding not in ("identity", "gzip", "x-gzip", ""):
+                raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
+            body, cut = await _read(answer.aiter_stream(), "gzip" in encoding)
+        kind, _, rest = found.get("content-type", "").partition(";")
+        charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
+        return Page(url, kind.strip().lower(), charset and charset[1], body, cut), ""
+
+
+async def _read(stream, gzip: bool) -> tuple[bytes, bool]:
+    """At most MOST_BYTES, counted after unpacking, and whether there was more."""
+    body = bytearray()
+    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzip else None
+    async for piece in stream:
+        if unpack:
+            # Never more in memory than one byte over the limit.
+            piece = unpack.decompress(piece, MOST_BYTES + 1 - len(body))
+        body += piece
+        if len(body) > MOST_BYTES:
+            return bytes(body[:MOST_BYTES]), True
+    return bytes(body), False

@@ -1,0 +1,340 @@
+import asyncio
+import gzip
+import ipaddress
+import ssl
+import subprocess
+import time
+
+import pytest
+
+from web_tool_service.errors import ToolError
+from web_tool_service.net import MOST_BYTES, Fetcher, check_url, is_public
+
+
+class Site:
+    """A web site on this machine, for one test."""
+
+    def __init__(self, answers, tls=None):
+        self.answers = answers
+        self.tls = tls
+        self.requests: list[bytes] = []
+
+    async def __aenter__(self):
+        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0, ssl=self.tls)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_):
+        self.server.close()
+
+    async def serve(self, reader, writer):
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+            self.requests.append(request)
+            answer = self.answers[request.split()[1].decode()]
+            if callable(answer):
+                await answer(writer)
+            else:
+                writer.write(answer)
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+
+
+def answer(body=b"hello", status="200 OK", **headers):
+    lines = [f"HTTP/1.1 {status}", f"Content-Length: {len(body)}"]
+    lines += [f"{name.replace('_', '-')}: {value}" for name, value in headers.items()]
+    return "\r\n".join(lines).encode() + b"\r\n\r\n" + body
+
+
+def names(**known):
+    """Looks up only these names. Each has one address or several."""
+    asked = []
+
+    async def resolve(host, port):
+        asked.append(host)
+        found = known[host.replace(".", "_")]
+        return [found] if isinstance(found, str) else found
+
+    resolve.asked = asked
+    return resolve
+
+
+def here(address):
+    """What the tests take for public: the site on this machine."""
+    return address == ipaddress.ip_address("127.0.0.1")
+
+
+def failing(fetcher, url) -> ToolError:
+    with pytest.raises(ToolError) as error:
+        asyncio.run(fetcher.fetch(url))
+    return error.value
+
+
+@pytest.mark.parametrize(
+    "address",
+    """0.0.0.0 0.1.2.3 10.0.0.1 100.64.0.1 100.127.255.255 127.0.0.1 127.9.9.9 169.254.169.254
+    172.16.0.1 172.31.255.255 192.0.0.1 192.0.0.9 192.0.2.1 192.88.99.1 192.168.1.1 198.18.0.1
+    198.51.100.1 203.0.113.1 224.0.0.1 239.1.1.1 240.0.0.1 255.255.255.255
+    :: ::1 ::7f00:1 ::ffff:127.0.0.1 ::ffff:192.168.1.1 64:ff9b::7f00:1 64:ff9b::c0a8:101
+    64:ff9b:1::1 100::1 2001::1 2001:db8::1 2002:7f00:1:: 2002:c0a8:101::1 fc00::1 fd12::1
+    fe80::1 fec0::1 ff02::1 ff0e::1""".split(),
+)
+def test_what_is_not_public(address):
+    assert not is_public(ipaddress.ip_address(address))
+
+
+@pytest.mark.parametrize(
+    "address",
+    """1.1.1.1 8.8.8.8 100.63.255.255 100.128.0.1 172.32.0.1 192.167.1.1 ::ffff:8.8.8.8
+    64:ff9b::808:808 2606:4700::1111 2a00:1450::1 2002:808:808::1""".split(),
+)
+def test_what_is_public(address):
+    assert is_public(ipaddress.ip_address(address))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "example.com",
+        "ftp://example.com/",
+        "file:///etc/passwd",
+        "http://",
+        "https:///path",
+        "http://user@example.com/",
+        "http://user:secret@example.com/",
+        "http://exa mple.com/",
+        "http://example.com/a b",
+        "http://example.com/\n",
+        "http://example.com\\@127.0.0.1/",
+        "http://ex\u00e4mple.com/",
+        "http://example.com:0/",
+        "http://example.com:99999/",
+        "http://example.com:x/",
+        "http://[::1/",
+        "http://%31%32%37.0.0.1/",
+        "http://example.com/" + "a" * 1000,
+        "",
+    ],
+)
+def test_addresses_that_are_refused(url):
+    with pytest.raises(ToolError) as error:
+        check_url(url)
+    assert error.value.code == "bad_url"
+
+
+def test_an_address_is_requested_as_it_was_given():
+    for url in ["https://example.com/a%20b?q=1&r=%C3%A9", "http://example.com:8080", "HTTP://A.b/"]:
+        assert check_url(url) == url
+    assert check_url("https://example.com/a?b#c") == "https://example.com/a?b"
+
+
+@pytest.mark.parametrize(
+    "url",
+    """http://127.0.0.1/ http://localhost/ http://127.1/ http://2130706433/ http://0x7f000001/
+    http://0177.0.0.1/ http://0/ http://[::1]/ http://[::ffff:127.0.0.1]/ http://[fe80::1]/
+    http://169.254.169.254/latest/meta-data/ http://192.168.0.1/ https://10.0.0.1/""".split(),
+)
+def test_this_machine_and_its_network_are_not_reached(url):
+    # With the real way to look up names.
+    error = failing(Fetcher(), url)
+    assert (error.code, error.status) in [("not_public", 422), ("site_failed", 502)]
+    if error.code == "site_failed":
+        assert error.detail == "no such host"
+    else:
+        # The model does not learn what is there.
+        assert error.message == "this address cannot be fetched"
+
+
+def test_one_private_address_spoils_a_name():
+    async def run():
+        async with Site({"/": answer()}) as site:
+            fetcher = Fetcher(names(a_test=["127.0.0.1", "10.0.0.1"]), here)
+            with pytest.raises(ToolError) as error:
+                await fetcher.fetch(f"http://a.test:{site.port}/")
+            return error.value, site.requests
+
+    error, requests = asyncio.run(run())
+    assert (error.code, error.detail) == ("not_public", "a.test is 10.0.0.1")
+    assert requests == []
+
+
+def test_a_name_that_changes_gains_nothing():
+    async def run():
+        async with Site({"/": answer()}) as site:
+            answers = iter([["127.0.0.1"], ["10.0.0.1"]])
+
+            async def resolve(host, port):
+                return next(answers)
+
+            page = await Fetcher(resolve, here).fetch(f"http://a.test:{site.port}/")
+            # It was looked up once, and the connection went there.
+            return page, next(answers)
+
+    page, left = asyncio.run(run())
+    assert page.body == b"hello" and left == ["10.0.0.1"]
+
+
+def test_the_request_says_nothing_about_the_user(monkeypatch):
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+
+    async def run():
+        moved = answer(b"", "302 Found", Location="/b?c=%20", Set_Cookie="id=1")
+        async with Site({"/a": moved, "/b?c=%20": answer(Content_Type="Text/Plain")}) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here)
+            page = await fetcher.fetch(f"http://a.test:{site.port}/a#part")
+            return page, site
+
+    page, site = asyncio.run(run())
+    assert page.url == f"http://a.test:{site.port}/b?c=%20"
+    assert page.content_type == "text/plain"
+    first, second = site.requests
+    assert first.startswith(b"GET /a HTTP/1.1\r\n")
+    for request in (first, second):
+        found = [line.partition(b":")[0].lower() for line in request.split(b"\r\n")[1:-2]]
+        assert sorted(found) == sorted(
+            [b"host", b"user-agent", b"accept", b"accept-encoding", b"connection"]
+        )
+        assert b"User-Agent: web-tool-service\r\n" in request
+
+
+def test_a_contact_is_told_only_if_the_user_gives_one():
+    async def run():
+        async with Site({"/": answer()}) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here, contact="mail@a.test")
+            await fetcher.fetch(f"http://a.test:{site.port}/")
+            return site.requests[0]
+
+    assert b"\r\nUser-Agent: web-tool-service (mail@a.test)\r\n" in asyncio.run(run())
+
+
+def test_redirects_are_checked():
+    async def run():
+        leads = {
+            "/private": "http://b.test/",
+            "/file": "file:///etc/passwd",
+            "/login": "http://a:b@a.test/",
+            "/circle": "/circle",
+            "/odd": "http://[/",
+        }
+        site = Site({path: answer(b"", "302 Found", Location=to) for path, to in leads.items()})
+        found = {}
+        async with site:
+            for path in leads:
+                fetcher = Fetcher(names(a_test="127.0.0.1", b_test="192.168.1.1"), here)
+                with pytest.raises(ToolError) as error:
+                    await fetcher.fetch(f"http://a.test:{site.port}{path}")
+                found[path] = (error.value.code, error.value.detail)
+        return found, len(site.requests)
+
+    found, count = asyncio.run(run())
+    assert found == {
+        "/private": ("not_public", "b.test is 192.168.1.1"),
+        "/file": ("site_failed", "a wrong address"),
+        "/login": ("site_failed", "a wrong address"),
+        "/circle": ("site_failed", "too many redirects"),
+        "/odd": ("site_failed", "a wrong address"),
+    }
+    assert count == 4 + 6
+
+
+def test_limits():
+    async def slow(writer):
+        writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+        while True:
+            writer.write(b"x")
+            await writer.drain()
+            await asyncio.sleep(0.05)
+
+    async def silent(writer):
+        await asyncio.sleep(60)
+
+    async def endless(writer):
+        writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+        while True:
+            writer.write(b"x" * 100_000)
+            await writer.drain()
+
+    bomb = gzip.compress(b"\0" * 200_000_000, 9)
+
+    async def run():
+        site = Site(
+            {
+                "/slow": slow,
+                "/silent": silent,
+                "/endless": endless,
+                "/bomb": answer(bomb, Content_Encoding="gzip"),
+                "/packed": answer(gzip.compress(b"hello"), Content_Encoding="gzip"),
+                "/damaged": answer(b"no gzip", Content_Encoding="gzip"),
+                "/odd": answer(b"x", Content_Encoding="br"),
+            }
+        )
+        found = {}
+        async with site:
+            for path in site.answers:
+                fetcher = Fetcher(names(a_test="127.0.0.1"), here, seconds=1)
+                begin = time.monotonic()
+                try:
+                    page = await fetcher.fetch(f"http://a.test:{site.port}{path}")
+                    found[path] = (len(page.body), page.cut)
+                except ToolError as error:
+                    found[path] = error.code
+                assert time.monotonic() - begin < 2
+        return found
+
+    assert asyncio.run(run()) == {
+        "/slow": "timeout",
+        "/silent": "timeout",
+        "/endless": (MOST_BYTES, True),
+        "/bomb": (MOST_BYTES, True),
+        "/packed": (5, False),
+        "/damaged": "site_failed",
+        "/odd": "site_failed",
+    }
+
+
+def test_what_goes_wrong_is_explained():
+    async def run():
+        async with Site({"/403": answer(b"secret words", "403 Forbidden")}) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here)
+            errors = []
+            for url in [f"http://a.test:{site.port}/403", "http://a.test:1/", "https://a.test:1/"]:
+                with pytest.raises(ToolError) as error:
+                    await fetcher.fetch(url)
+                errors.append((error.value.code, error.value.message, error.value.detail))
+            return errors
+
+    assert asyncio.run(run()) == [
+        ("site_failed", "a.test answered with status 403. Do not try again", None),
+        ("site_failed", "a.test cannot be reached", "no connection"),
+        ("site_failed", "a.test cannot be reached", "no connection"),
+    ]
+
+
+def test_certificates_are_checked(tmp_path):
+    key, certificate = tmp_path / "key", tmp_path / "certificate"
+    command = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1"
+    names_in_it = ["-subj", "/CN=a.test", "-addext", "subjectAltName=DNS:a.test"]
+    files = ["-keyout", str(key), "-out", str(certificate)]
+    subprocess.run([*command.split(), *names_in_it, *files], check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, key)
+    trusting = ssl.create_default_context(cafile=str(certificate))
+
+    async def run():
+        found = []
+        async with Site({"/": answer()}, tls) as site:
+            for host, context in [("a", None), ("b", trusting), ("a", trusting)]:
+                resolve = names(a_test="127.0.0.1", b_test="127.0.0.1")
+                try:
+                    fetcher = Fetcher(resolve, here, context)
+                    found.append((await fetcher.fetch(f"https://{host}.test:{site.port}/")).body)
+                except ToolError as error:
+                    found.append(error.detail)
+        return found
+
+    wrong = "its certificate is not valid"
+    assert asyncio.run(run()) == [wrong, wrong, b"hello"]
