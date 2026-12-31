@@ -178,6 +178,16 @@ def test_the_full_size_of_what_was_cut_off_is_said():
     assert fetch({"/": answer(b"short", **kind)})["notes"] == []
 
 
+def test_the_source_is_given_as_it_is():
+    source = b"<title>T</title>\n<p>Hello</p><script>x()</script>"
+    page = {"/": answer(source, Content_Type="text/html")}
+    assert fetch(page, raw=True)["text"] == source.decode()
+    assert fetch(page, raw=False)["text"] == "Title: T\n\nHello\n"
+    result = fetch({"/": answer(pdf(b"A line that is long enough"))}, raw=True)
+    assert "A line that is long enough" in result["text"]
+    assert result["notes"] == ["raw does nothing for a PDF"]
+
+
 def test_a_file_comes_with_the_call():
     def call(**arguments):
         return asyncio.run(Tools().call("read_pdf", arguments))

@@ -28,10 +28,14 @@ _BLOCKS = {
 _HEADINGS = {f"h{n}": "#" * n + " " for n in range(1, 7)}
 
 
-def to_text(body: bytes, content_type: str, charset: str | None, url: str) -> tuple[str, list[str]]:
-    """The text, and what the model has to know about it."""
+def to_text(
+    body: bytes, content_type: str, charset: str | None, url: str, raw: bool = False
+) -> tuple[str, list[str]]:
+    """The text, or with `raw` the source, and what the model has to know about it."""
     kind = content_type or _guess(body)
-    if kind in HTML:
+    if raw and (kind in HTML or _is_text(kind) or _guess(body)):
+        text, notes = _decode(body, charset, meta=kind in HTML), []
+    elif kind in HTML:
         text, notes = _from_html(_decode(body, charset, meta=True), url)
     elif _is_text(kind):
         text, notes = _decode(body, charset, meta=False), []
@@ -73,6 +77,8 @@ def _decode(body: bytes, charset: str | None, meta: bool) -> str:
     if meta and (
         found := re.search(rb"<meta[^>]+charset\s*=\s*[\"']?([\w.:-]+)", body[:4096], re.I)
     ):  # noqa: E501
+        names.append(found[1].decode("ascii"))
+    if found := re.match(rb"<\?xml[^>]+encoding\s*=\s*[\"']([\w.:-]+)", body[:200]):
         names.append(found[1].decode("ascii"))
     for name in names:
         try:

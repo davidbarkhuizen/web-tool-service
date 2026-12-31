@@ -70,6 +70,13 @@ INFO = {
                         "minimum": 1,
                         "description": "Only for a PDF. Default: 1",
                     },
+                    "raw": {
+                        "type": "boolean",
+                        "description": (
+                            "Get the source of the page as it is, such as its HTML, and not its "
+                            "text. Default: false"
+                        ),
+                    },
                 },
                 "required": ["url"],
             },
@@ -202,7 +209,9 @@ class Tools:
     async def search_web(self, email: str | None, query: str) -> dict:
         return await self._searcher.search(query)
 
-    async def fetch_url(self, email: str | None, url: str, first_page: int = 1) -> dict:
+    async def fetch_url(
+        self, email: str | None, url: str, first_page: int = 1, raw: bool = False
+    ) -> dict:
         page = await self._fetcher.fetch(url, email)
         if is_pdf(page.content_type, page.body):
             if page.cut:
@@ -214,8 +223,10 @@ class Tools:
             if page.broken:
                 raise ToolError(502, "site_failed", "this PDF broke off on its way")
             text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
+            if raw:
+                notes.append("raw does nothing for a PDF")
             return {"text": text, "source": page.url, "notes": notes}
-        text, notes = to_text(page.body, page.content_type, page.charset, page.url)
+        text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
         if page.cut:
             notes.insert(0, f"the page was cut off after {in_words(MOST_BYTES)}{page.out_of()}")
         if page.broken:

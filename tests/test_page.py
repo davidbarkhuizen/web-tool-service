@@ -8,7 +8,8 @@ URL = "https://example.com/dir/page"
 
 def text(source, **more):
     data = source.encode() if isinstance(source, str) else source
-    return to_text(data, more.get("kind", "text/html"), more.get("charset"), URL)[0]
+    kind, raw = more.get("kind", "text/html"), more.get("raw", False)
+    return to_text(data, kind, more.get("charset"), URL, raw)[0]
 
 
 def test_a_page_becomes_text():
@@ -89,6 +90,25 @@ def test_other_types():
         with pytest.raises(ToolError) as error:
             to_text(data, kind, None, URL)
         assert (error.value.code, error.value.message) == ("no_text", message)
+
+
+def test_the_source_of_a_page():
+    source = "<!-- a -->\n<meta charset=cp1252><p hidden>caf\u00e9</p>\r\n<script>x()</script>"
+    assert text(source.encode("cp1252"), raw=True) == source
+    assert text("<a>1</a>", kind="application/xml", raw=True) == "<a>1</a>"
+    # A type says little about whether there is text, so its beginning decides.
+    assert text("a;b", kind="application/octet-stream", raw=True) == "a;b"
+    for kind, data in [("image/png", b"\x89PNG\0"), ("", b"\0\1")]:
+        with pytest.raises(ToolError) as error:
+            to_text(data, kind, None, URL, raw=True)
+        assert error.value.code == "no_text"
+
+
+def test_xml_says_its_own_encoding():
+    source = '<?xml version="1.0" encoding="ISO-8859-1"?><a>caf\u00e9</a>'
+    for raw in (False, True):
+        assert text(source.encode("latin-1"), kind="text/xml", raw=raw) == source
+        assert text(source.encode(), kind="text/xml", charset="utf-8", raw=raw) == source
 
 
 def test_a_very_long_text_is_cut():

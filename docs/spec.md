@@ -65,7 +65,7 @@ It is that of [tool servers](https://github.com/davidbarkhuizen/yoke/blob/main/d
 
 | Tool | Box | Arguments | `uses` |
 |---|---|---|---|
-| `fetch_url` | `web` | `url`; `first_page` for a PDF | Sends to any site, returns a stranger's text |
+| `fetch_url` | `web` | `url`; `first_page` for a PDF; `raw` | Sends to any site, returns a stranger's text |
 | `search_web` | `web` | `query` | Sends to public search engines, returns a stranger's text |
 | `read_pdf` | `pdf` | `path`, a file; `first_page`, `page_count`, `ocr` | Gets a file, returns private text |
 
@@ -130,6 +130,8 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 **Only public addresses (WEB-2).** The service stands inside the user's network, so a page or a model must not reach a router or a local server through it. The service looks up the name itself, refuses if **any** address is not public, and connects to exactly the addresses that it checked. So a name that changes in between gains nothing. Not public are this machine, private, shared, link-local, unique local, multicast, reserved and documentation addresses, and IPv6 addresses that contain such an IPv4 one. A proxy from the environment is not used, as it would look up names past the check. A firewall that keeps the service's account out of the local network is a second wall.
 
 **Text.** Scripts and styles are left out, and columns of tables are not filled up with spaces. The client removes control and hidden characters. The encoding is the one that the header or the page names, otherwise UTF-8.
+
+**The source.** With `raw`, a page is given as it is, only decoded: for what is not in the text, such as attributes and scripts. The limits are the same. Without `raw`, only types that are text are read. With it, any file is that has no zero byte at its start. For a PDF it does nothing, and a note says so. The source is a stranger's text like all else.
 
 **A trial** on 31 December 2026 [T], with 17 addresses at once: 14 had an answer that could be used or a right error, after 0.5 to 6.4 s. The register of Companies House worked. **Two sites refused with status 403:** Wikipedia, whose robot policy asks for a contact, and Sunbiz. Whether an email address is enough for Wikipedia was not tried. A page made by scripts gave almost no text, and said so.
 
