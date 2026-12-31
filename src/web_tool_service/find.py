@@ -26,6 +26,10 @@ AROUND = 150
 
 # So that nobody takes a name for absent that is only written in another way.
 OTHERS = "Other spellings and transliterations were not looked for"
+FAR = (
+    f"Some lines are longer than {REACH} characters. In those, words that are farther apart than "
+    "that were not found together, so look for single words"
+)
 OPEN = "The site did not say whether that was the whole page"
 
 
@@ -93,6 +97,9 @@ class Finder:
         # Whether what is kept begins where the text does, and the lines before it.
         self._begins = True
         self._lines = 0
+        # How long the last line is so far, and whether any was too long to be seen whole.
+        self._line = 0
+        self._far = False
 
     @property
     def enough(self) -> bool:
@@ -105,6 +112,7 @@ class Finder:
             self._blocks.append((length, len(self._text) + begin))
             folded.append(fold(text[begin : begin + BLOCK]))
             length += len(folded[-1])
+            self._measure(folded[-1])
         self._text += text
         self._folded += "".join(folded)
         # A word is only looked at once all that could belong to its place is there.
@@ -124,6 +132,12 @@ class Finder:
             self._text, self._folded = self._text[gone_text:], self._folded[gone:]
         for phrase in self._phrases:
             phrase.at = max(phrase.at, ready) - gone
+
+    def _measure(self, folded: str) -> None:
+        first, *others = folded.split("\n")
+        self._far = self._far or self._line + len(first) > REACH
+        self._far = self._far or any(len(line) > REACH for line in others)
+        self._line = len(others[-1]) if others else self._line + len(first)
 
     def _look(self, phrase: _Phrase, ready: int, last: bool) -> None:
         text, first = self._folded, phrase.words[0]
@@ -177,9 +191,13 @@ class Finder:
         """What was found. What was not comes first, as no line by a stranger can stand before
         it. `whole` says whether all of the text was there."""
         parts = []
-        if missing := [f'"{phrase.text}"' for phrase in self._phrases if not phrase.places]:
+        if missing := [phrase for phrase in self._phrases if not phrase.places]:
             where = "" if whole else " in the part that was searched"
-            parts.append(f"No line{where} has all words of: {', '.join(missing)}. {OTHERS}")
+            names = ", ".join(f'"{phrase.text}"' for phrase in missing)
+            far = self._far and any(len(phrase.words) > 1 for phrase in missing)
+            # It would not be true of a long line.
+            what = "was found with all words of" if far else "has all words of"
+            parts.append(f"No line{where} {what}: {names}. {OTHERS}" + f". {FAR}" * far)
         for phrase in self._phrases:
             if not phrase.places:
                 continue

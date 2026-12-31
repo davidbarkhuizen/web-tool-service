@@ -3,7 +3,17 @@ import unicodedata
 
 import pytest
 
-from web_tool_service.find import AROUND, BLOCK, OTHERS, PLACES, REACH, SHORT_LINE, Finder, fold
+from web_tool_service.find import (
+    AROUND,
+    BLOCK,
+    FAR,
+    OTHERS,
+    PLACES,
+    REACH,
+    SHORT_LINE,
+    Finder,
+    fold,
+)
 
 
 def find(text, *phrases, size=None, whole=True):
@@ -33,6 +43,16 @@ def test_a_line_must_have_all_words():
     # A mark at the end of a word is no part of it.
     assert "line 1: a lee, ann" in find("a lee, ann", '"Ann Lee."')
     assert "line 1: c++ & x" in find("c++ & x", "C++ &")
+
+
+def test_words_far_apart_in_a_long_line_are_not_said_to_be_absent():
+    line = "alpha " + "x " * REACH + "omega"
+    for size in (None, 100):
+        found = find(f"a\n{line}\nb\n", "alpha omega", size=size)
+        assert "has all words" not in found and FAR in found
+        # Nothing is unclear about a single word, or if all lines are short.
+        assert find(line, "beta", size=size) == without("beta")
+        assert find("alpha\nomega\n" * REACH, "alpha omega", size=size) == without("alpha omega")
 
 
 def test_what_was_not_found_comes_first():
@@ -130,7 +150,7 @@ def test_a_long_line_is_shown_in_part():
     line = "ann" + "x" * (REACH - 10) + "lee"
     assert find(line, "ann lee").startswith('"ann lee": 1 place')
     # In a longer one, they must be near.
-    assert find("ann" + "x" * (REACH + 1) + "lee", "ann lee") == without("ann lee")
+    assert find("ann" + "x" * (REACH + 1) + "lee", "ann lee").startswith("No line was found with")
     assert find("y" * SHORT_LINE + "\nann", "ann").endswith("line 2: ann\n")
 
 

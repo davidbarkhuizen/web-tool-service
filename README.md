@@ -175,7 +175,7 @@ line 48211: 48211;Report, annual;2024
 line 50112: 50112;MUÑOZ, José;2024
 ```
 
-- A line matches if it has all the words of a phrase, in any order, and also inside longer words. Case and accents do not matter. You get the first 10 places for each phrase. In a line of more than 2,000 characters, the words must be near each other, and only what is around them is shown
+- A line matches if it has all the words of a phrase, in any order, and also inside longer words. Case and accents do not matter. You get the first 10 places for each phrase. In a line of more than 2,000 characters, the words must be near each other, which the result says if nothing was found, and only what is around them is shown
 - **No match is no proof that a name is not there.** It can be written in another way (`Mueller` for `Müller`, `Yuri` for `Юрий`), have an initial or a slip in it, or stand on two lines
 - A file of plain text, CSV, JSON or XML is searched while it arrives, up to 500 MB and 150 seconds, also if it is packed by `gzip`. For HTML, the text of the first 5 MB is searched, or its source with `"raw": true`, and that also up to 500 MB. Of a PDF, the pages are searched that one call can read
 - A note says how much was searched. If that was not all, the result says `No line in the part that was searched has …`
