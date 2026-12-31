@@ -140,7 +140,7 @@ def test_a_pdf_is_known_by_its_first_bytes():
         assert "A line that is long enough" in fetch({"/": page})["text"]
     # Only the beginning counts, and the limit for others stays.
     result = fetch({"/": answer(b"a %PDF-" + large, Content_Type="text/plain")})
-    assert result["notes"][0] == "the page was cut off after 5 MB"
+    assert result["notes"][0] == "the page was cut off after 5 MB of 5.1 MB"
 
 
 def test_a_pdf_that_is_too_large_is_refused(monkeypatch):
@@ -148,7 +148,34 @@ def test_a_pdf_that_is_too_large_is_refused(monkeypatch):
     monkeypatch.setattr(module, "MOST_PDF_BYTES", 6_000_000)
     large = answer(pdf(b"") + b"\n" * 6_000_000, Content_Type="text/html")
     error = fetch({"/": large})
+    message = "this PDF has 6.1 MB, and at most 6 MB can be read"
+    assert (error.code, error.message) == ("too_large", message)
+    error = fetch({"/": unsized(pdf(b"") + b"\n" * 6_000_000, packed=False)})
     assert (error.code, error.message) == ("too_large", "this PDF has more than 6 MB")
+
+
+def test_the_full_size_of_what_was_cut_off_is_said():
+    text = b"x" * 12_345_678
+    packed = gzip.compress(text, 1)
+
+    async def lying(writer):
+        # Without its length, this is only what the site claims.
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 9000000\r\n\r\n"
+        writer.write(head + b"%x\r\n" % len(text) + text + b"\r\n0\r\n\r\n")
+        await writer.drain()
+
+    kind = {"Content_Type": "text/plain"}
+    for page, note in [
+        (answer(text, **kind), "after 5 MB of 12.4 MB"),
+        (
+            answer(packed, Content_Encoding="gzip", **kind),
+            "after 5 MB. Packed, all of it has 54 kB",
+        ),
+        (unsized(packed), "after 5 MB"),
+        (lying, "after 5 MB"),
+    ]:
+        assert fetch({"/": page})["notes"][0] == "the page was cut off " + note
+    assert fetch({"/": answer(b"short", **kind)})["notes"] == []
 
 
 def test_a_file_comes_with_the_call():

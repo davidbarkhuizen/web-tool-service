@@ -5,6 +5,7 @@ is checked, and the connection goes to exactly the address that was checked."""
 
 import asyncio
 import ipaddress
+import math
 import re
 import socket
 import ssl
@@ -147,6 +148,24 @@ class Page:
     cut: bool
     # It ended before its end.
     broken: bool
+    # The bytes of all of it, if the site says so, and whether that is packed by gzip.
+    size: int | None = None
+    packed: bool = False
+
+    def out_of(self) -> str:
+        """The full size, to go on after how much was read."""
+        if self.size is None:
+            return ""
+        if self.packed:
+            return f". Packed, all of it has {in_words(self.size)}"
+        return f" of {in_words(self.size)}"
+
+
+def in_words(size: int) -> str:
+    """Rounded up, so that more than a limit never looks like the limit."""
+    if size < 100_000:
+        return f"{math.ceil(size / 1_000)} kB"
+    return f"{math.ceil(size / 100_000) / 10}".removesuffix(".0") + " MB"
 
 
 def check_url(url: str) -> str:
@@ -280,12 +299,18 @@ class Fetcher:
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
             kind, _, rest = found.get("content-type", "").partition(";")
             kind = kind.strip().lower()
+            packed = "gzip" in encoding
+            length = found.get("content-length", "")
+            # In parts, the page ends where they do, whatever its length is said to be.
+            sized = re.fullmatch(r"[0-9]{1,15}", length) and "transfer-encoding" not in found
             stream = answer.aiter_stream()
-            if "gzip" in encoding:
+            if packed:
                 stream = _unpacked(stream)
             body, cut, broken = await _read(stream, kind)
         charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
-        return Page(url, kind, charset and charset[1], body, cut, broken), ""
+        charset = charset and charset[1]
+        size = int(length) if sized else None
+        return Page(url, kind, charset, body, cut, broken, size, packed), ""
 
 
 def is_pdf(kind: str, body: bytes | bytearray) -> bool:

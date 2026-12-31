@@ -4,7 +4,7 @@ import base64
 import binascii
 
 from .errors import ToolError
-from .net import ALL_SECONDS, MOST_BYTES, MOST_PDF_BYTES, Fetcher, is_pdf
+from .net import ALL_SECONDS, MOST_BYTES, MOST_PDF_BYTES, Fetcher, in_words, is_pdf
 from .page import to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
@@ -206,15 +206,18 @@ class Tools:
         page = await self._fetcher.fetch(url, email)
         if is_pdf(page.content_type, page.body):
             if page.cut:
-                most = MOST_PDF_BYTES // 1_000_000
-                raise ToolError(422, "too_large", f"this PDF has more than {most} MB")
+                most = in_words(MOST_PDF_BYTES)
+                message = f"this PDF has more than {most}"
+                if page.size and not page.packed:
+                    message = f"this PDF has {in_words(page.size)}, and at most {most} can be read"
+                raise ToolError(422, "too_large", message)
             if page.broken:
                 raise ToolError(502, "site_failed", "this PDF broke off on its way")
             text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
             return {"text": text, "source": page.url, "notes": notes}
         text, notes = to_text(page.body, page.content_type, page.charset, page.url)
         if page.cut:
-            notes.insert(0, f"the page was cut off after {MOST_BYTES // 1_000_000} MB")
+            notes.insert(0, f"the page was cut off after {in_words(MOST_BYTES)}{page.out_of()}")
         if page.broken:
             notes.insert(0, "the page broke off on its way, so its end is missing")
         return {"text": text, "source": page.url, "notes": notes}

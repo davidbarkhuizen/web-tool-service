@@ -121,7 +121,8 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 
 - `GET` only, with `http` or `https`, and certificates are checked. The address is requested exactly as given; one with a user name, password, spaces or characters outside ASCII is refused
 - Headers: `User-Agent: web-tool-service`, `Accept`, `Accept-Encoding`. No `Referer`, no cookies. If a client sends an `email` with a call, the user agent has it too, but only for sites that ask for one: a short list in the code, with those of Wikimedia and the SEC. The service never pretends to be a browser
-- 5 s to connect, 30 s in all, 5 MB after unpacking for text and 50 MB for a PDF. The text is at most 1,000,000 characters
+- 5 s to connect, 30 s in all, 5 MB after unpacking for text and 50 MB for a PDF. A PDF is known by its type or its first bytes, as some sites call it something else. The text is at most 1,000,000 characters
+- A page that was cut off says so, with its full size if the site states it (`Content-Length`). For a page packed by `gzip`, that is the packed size. One that broke off on its way says so too: with `gzip`, the end is known even if the site gave no length
 - Up to 5 redirects, each checked like the first. Not from `https` to `http`
 - Never repeated by itself. At most 4 at a time
 
