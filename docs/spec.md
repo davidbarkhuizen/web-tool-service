@@ -1,6 +1,6 @@
 # web-tool-service: specification
 
-A service that searches the web, fetches pages as text, and reads the text of PDF files, over HTTP. Below, it is called **the service**.
+A service that searches the web, fetches pages as text, and reads the text of PDF and HTML files, over HTTP. Below, it is called **the service**.
 
 Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. 0.2.0, also from that day, looks for phrases in large files, gives the source of a page, and has keys for single sites. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
 
@@ -39,6 +39,7 @@ A language model needs to check facts at their source. For that it must find pag
 | WEB-4 | A result of a search has a title, an address and a summary. The answer says which engines failed |
 | WEB-5 | HTML becomes text with headings, lists, tables and links with whole addresses. Data in JSON-LD is kept |
 | WEB-6 | A PDF is read page by page. A page without text of its own is read by OCR, and marked, as that text can be wrong |
+| WEB-17 | An HTML file of the client becomes text in the same way as a page that is fetched |
 | WEB-7 | Programs that read a PDF run in a sandbox without network and files, and with limits. Without a working sandbox, no PDF is read |
 | WEB-8 | Time, size and length are limited. What was cut off is marked |
 | WEB-15 | A page or file can be searched for phrases, far beyond the size that is given as text, without keeping it in memory. The result says how much was searched, and never that something is not there if only a part was read |
@@ -70,6 +71,7 @@ It is that of [tool servers](https://github.com/davidbarkhuizen/yoke/blob/main/d
 | `fetch_url` | `web` | `url`; `first_page` for a PDF; `raw`; `find` | Sends to any site, returns a stranger's text |
 | `search_web` | `web` | `query` | Sends to public search engines, returns a stranger's text |
 | `read_pdf` | `pdf` | `path`, a file; `first_page`, `page_count`, `ocr` | Gets a file, returns private text |
+| `read_html` | `pdf` | `path`, a file | Gets a file, returns private text |
 
 A result of `fetch_url`:
 
@@ -89,7 +91,7 @@ If some engines failed and the others found nothing, that is a result. Its text 
 |---|---|---|
 | 422 | `bad_url` | Not a whole `http` or `https` address, longer than 1,000 characters, or with a user name, spaces or characters outside ASCII |
 | 422 | `not_public` | The address, or one that it leads to. Only `detail`, for the user, says which |
-| 422 | `no_text` | A picture or another type without text |
+| 422 | `no_text` | A picture or another type without text, or a PDF given to `read_html` |
 | 422 | `too_large` | A PDF on the web with more than 50 MB |
 | 422 | `bad_pdf` | It is damaged, no PDF, needs a password, or has fewer pages |
 | 424 | `missing` | SearXNG, or Poppler. `detail` says which |
@@ -160,6 +162,8 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 
 **Pages made by scripts** need a browser. That is for a second version: a browser loads much more than one address, so all its traffic has to pass the check for public addresses too.
 
+**HTML files (WEB-17).** `read_html` is for pages that were saved. As source they are long and often in a few very long lines, which a client can hardly read or search. It needs no sandbox, as fetched pages are read in the same way. At most 5 MB are read, and a note says if there was more. Nobody knows where such a page was, so links without a whole address stay as they are. The encoding is the one that the page names, otherwise UTF-8. It is in the box `pdf`, so that nobody has to turn on another one, though the name does not say so.
+
 ## 7. PDF files
 
 `pdfinfo` and `pdftotext -layout` from Poppler give the text of pages that have some. For others, `pdftoppm -r 300 -gray` makes a picture, and `tesseract` reads it.
@@ -200,6 +204,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Keys:** another host, port or scheme; redirects away, back and to the site; a site that repeats the key, in all forms and in two parts; mistakes in the file, and who can read it
 - **Looking for phrases:** accents in both forms, words and letters that are split between two parts of a page, long lines, a page that breaks off or is too large or slow, a small file that unpacks to a huge one
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
+- **HTML files:** links, encodings, too large, and what is none
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
 - **Search:** some engines failed, with and without results from the others, all failed, no SearXNG
 - **Access:** no secret, a wrong one, an `Origin`, a foreign `Host`

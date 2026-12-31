@@ -13,6 +13,7 @@ It is a [tool server](https://github.com/davidbarkhuizen/yoke/blob/main/docs/spe
 | `search_web` | `web` | [SearXNG](#searching) |
 | `fetch_url` | `web` | |
 | `read_pdf`, and `fetch_url` for a PDF | `pdf`, `web` | [Bubblewrap and Poppler, and Tesseract for scans](#pdf-files) |
+| `read_html`, for a saved page | `pdf` | |
 
 What is missing is named, and the rest works without it.
 
@@ -185,6 +186,7 @@ line 50112: 50112;MUÑOZ, José;2024
 - A search takes about a second. A page takes 1 to 4, and at most 30
 - OCR takes 2 to 4 seconds for a page, and at most 5 pages are read at once. It can be wrong about names and numbers, and handwriting is mostly lost
 - Scripts of a page are not run, so a page made by them has little text. The result says so
+- `read_html` gives the text of an HTML file in the workspace, as `fetch_url` does for a page, from its first 5 MB. Links that do not have a whole address stay as they are
 - With `"raw": true` beside `"url"`, you get the source of a page as it is
 - Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. It also says how to look for an old copy in the Wayback Machine, which is not done by itself. With 429, it says when to try again, if the site does
 - What a page says is text by a stranger. It can be wrong, or try to mislead a model
