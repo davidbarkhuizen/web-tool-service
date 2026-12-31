@@ -3,6 +3,7 @@
 import asyncio
 import math
 import re
+from dataclasses import dataclass, field
 
 from .errors import ToolError
 from .page import MOST_CHARACTERS
@@ -22,6 +23,28 @@ DPI, LEAST_DPI = 300, 60
 PIXELS = 40_000_000
 
 LANGUAGES = "eng"
+
+
+@dataclass
+class Pages:
+    """The pages from `first` to `done`, of those up to `last` that were wanted."""
+
+    total: int
+    first: int
+    last: int
+    done: int
+    # Each begins with a line that says where its text comes from.
+    parts: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    by_ocr: list[int] = field(default_factory=list)
+    unread: list[int] = field(default_factory=list)
+    cut: bool = False
+
+    def more(self, tool: str) -> str:
+        """How to get the others, if there are some."""
+        if self.done >= self.last:
+            return ""
+        return f". Call {tool} again with first_page {self.done + 1} for more"
 
 
 class Reader:
@@ -52,6 +75,19 @@ class Reader:
     ) -> tuple[str, list[str]]:
         """The text of some pages, and what the model has to know about it. `tool` is what it
         calls for the others."""
+        pages = await self.pages(name, body, first_page, page_count, ocr)
+        if more := pages.more(tool):
+            pages.notes.insert(0, f"pages {pages.first}-{pages.done} of {pages.total}{more}")
+        return "\n".join(pages.parts), pages.notes
+
+    async def pages(
+        self,
+        name: str,
+        body: bytes,
+        first_page: int = 1,
+        page_count: int | None = None,
+        ocr: bool = False,
+    ) -> Pages:
         if b"%PDF-" not in body[:1024]:
             raise ToolError(422, "bad_pdf", f"{name} is not a PDF")
         if missing("pdfinfo", "pdftotext", "pdftoppm"):
@@ -59,7 +95,7 @@ class Reader:
             raise ToolError(424, "missing", message, "Poppler (poppler-utils) is not installed")
         try:
             async with asyncio.timeout(SECONDS), self._few:
-                return await self._read(tool, name, body, first_page, page_count, ocr)
+                return await self._read(name, body, first_page, page_count, ocr)
         except TimeoutError:
             message = f"{name} takes too long to read. Try fewer pages"
             raise ToolError(504, "timeout", message) from None
@@ -67,7 +103,7 @@ class Reader:
     async def _run(self, *command: str, given: bytes, most: int, seconds=PROGRAM_SECONDS) -> bytes:
         return await self._sandbox.run(*command, given=given, most=most, seconds=seconds)
 
-    async def _read(self, tool, name, body, first, count, ocr) -> tuple[str, list[str]]:
+    async def _read(self, name, body, first, count, ocr) -> Pages:
         damaged = ToolError(422, "bad_pdf", f"{name} is damaged")
         try:
             about = await self._run("pdfinfo", "-", given=body, most=100_000)
@@ -75,8 +111,8 @@ class Reader:
             if "password" in str(failed):
                 raise ToolError(422, "bad_pdf", f"{name} needs a password") from None
             raise damaged from None
-        pages = re.search(rb"^Pages: +([0-9]+)", about, re.MULTILINE)
-        total = int(pages[1]) if pages else 0
+        counted = re.search(rb"^Pages: +([0-9]+)", about, re.MULTILINE)
+        total = int(counted[1]) if counted else 0
         if not total:
             raise damaged
         if first > total:
@@ -86,15 +122,15 @@ class Reader:
         texts = await self._texts(body, first, last)
         if not texts:
             raise damaged
-        result, done, length, by_ocr, notes = [], first - 1, 0, 0, []
+        pages, length = Pages(total, first, last, first - 1), 0
         for number, text in enumerate(texts, first):
             little = len("".join(text.split())) < LITTLE
             origin = "text of the file"
             if ocr or little:
-                if by_ocr == OCR_PAGES:
+                if len(pages.by_ocr) + len(pages.unread) == OCR_PAGES:
                     break
-                by_ocr += 1
                 read, why = await self._by_ocr(body, number)
+                (pages.by_ocr if read is not None else pages.unread).append(number)
                 if read is None:
                     origin = f"a picture, or empty. It cannot be read: {why}" if little else origin
                 else:
@@ -102,17 +138,15 @@ class Reader:
                     text = read
             part = f"[page {number} of {total}: {origin}]\n{text.strip(chr(10))}\n"
             if length + len(part) > MOST_CHARACTERS:
-                if done >= first:
+                if pages.parts:
                     break
                 part = part[:MOST_CHARACTERS]
-                notes.append(f"page {number} was cut off after {MOST_CHARACTERS} characters")
-            result.append(part)
+                pages.cut = True
+                pages.notes.append(f"page {number} was cut off after {MOST_CHARACTERS} characters")
+            pages.parts.append(part)
             length += len(part)
-            done = number
-        if done < last:
-            again = f"Call {tool} again with first_page {done + 1} for more"
-            notes.insert(0, f"pages {first}-{done} of {total}. {again}")
-        return "\n".join(result), notes
+            pages.done = number
+        return pages
 
     async def _texts(self, body: bytes, first: int, last: int) -> list[str]:
         """The text of each page, or of the first ones if that is too much."""

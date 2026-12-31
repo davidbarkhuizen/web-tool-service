@@ -40,6 +40,7 @@ A language model needs to check facts at their source. For that it must find pag
 | WEB-6 | A PDF is read page by page. A page without text of its own is read by OCR, and marked, as that text can be wrong |
 | WEB-7 | Programs that read a PDF run in a sandbox without network and files, and with limits. Without a working sandbox, no PDF is read |
 | WEB-8 | Time, size and length are limited. What was cut off is marked |
+| WEB-15 | A page or file can be searched for phrases, far beyond the size that is given as text, without keeping it in memory. The result says how much was searched, and never that something is not there if only a part was read |
 | WEB-9 | Each error has a code that a client can act on |
 | WEB-10 | If SearXNG or a program is missing, the answer names it, and the rest goes on working |
 | WEB-11 | Neither searches, addresses, pages nor files are logged or kept on disk |
@@ -65,7 +66,7 @@ It is that of [tool servers](https://github.com/davidbarkhuizen/yoke/blob/main/d
 
 | Tool | Box | Arguments | `uses` |
 |---|---|---|---|
-| `fetch_url` | `web` | `url`; `first_page` for a PDF; `raw` | Sends to any site, returns a stranger's text |
+| `fetch_url` | `web` | `url`; `first_page` for a PDF; `raw`; `find` | Sends to any site, returns a stranger's text |
 | `search_web` | `web` | `query` | Sends to public search engines, returns a stranger's text |
 | `read_pdf` | `pdf` | `path`, a file; `first_page`, `page_count`, `ocr` | Gets a file, returns private text |
 
@@ -135,6 +136,18 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 
 **A trial** on 31 December 2026 [T], with 17 addresses at once: 14 had an answer that could be used or a right error, after 0.5 to 6.4 s. The register of Companies House worked. **Two sites refused with status 403:** Wikipedia, whose robot policy asks for a contact, and Sunbiz. Whether an email address is enough for Wikipedia was not tried. A page made by scripts gave almost no text, and said so.
 
+**Looking for phrases (WEB-15).** `find` is a list of up to 20 strings, each of up to 200 characters. yoke 0.2.4 passes such a list on, and shows it whole to the user, with at most 1,000 characters for all arguments of a call.
+
+- **What matches:** a line that has all words of a phrase, in any order. A word also counts inside a longer one, as a wrong "no match" is worse than a line too many. Marks at the ends of a word, such as a comma, are left out
+- **Case and accents do not matter,** on both sides, and in both ways to write an accent in Unicode: `Jose Munoz` finds `MUÑOZ, José`. Letters that Unicode does not take apart are treated as `ø` = `o`, `đ` and `ð` = `d`, `ł` = `l`, `ħ` = `h`, `ŧ` = `t`, `ı` = `i`, `ß` = `ss`, `æ` = `ae`, `œ` = `oe` and `þ` = `th`. Marks that make another letter in Japanese and Indian scripts count. The line is shown as it is in the source
+- **Not covered:** transliterations between scripts, `ue` for `ü` and the like, `oe` for `ø`, other spellings, initials, slips, and words that are split between two lines. So the result says that other spellings were not looked for
+- **A file can be a single line,** such as XML, and then any words would be in it. So the words must be within 2,000 characters of the longest one. A line of up to 500 characters is shown whole, and of a longer one 150 characters on each side of each word
+- **At most 10 places for each phrase.** Once all have more, no more is read
+- **Text is searched as it arrives,** also the source of HTML with `raw`. Only about 260,000 characters are in memory at a time, however small they were packed. The limits are 500 MB after unpacking, and 150 s from the start of the page. If one is reached, or the connection breaks, what was found until then is the result
+- **HTML** can only become text as a whole. So its text is searched, from at most 5 MB. A PDF is searched in the pages that a call can read, by `first_page`, and the result names them, and those that could not be read
+- **"No line has all words of …"** stands only for all of a page. Otherwise it is "no line in the part that was searched". That is also so if a site gives no length and ends the connection, as nobody can tell then whether that was all
+- A file that is itself packed by `gzip` is unpacked, also without `find`. An archive such as `tar` or `zip` is not
+
 **Pages made by scripts** need a browser. That is for a second version: a browser loads much more than one address, so all its traffic has to pass the check for public addresses too.
 
 ## 7. PDF files
@@ -174,6 +187,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 
 - **Public addresses:** each range; IPv4 in IPv6; numbers written in odd ways; a name with one public and one private address; a redirect to a private one; a name that changes between two look-ups
 - **Limits:** a site that is slow, silent or endless; a small file that unpacks to a huge one; redirects in a circle
+- **Looking for phrases:** accents in both forms, words and letters that are split between two parts of a page, long lines, a page that breaks off or is too large or slow, a small file that unpacks to a huge one
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
 - **Search:** some engines failed, with and without results from the others, all failed, no SearXNG

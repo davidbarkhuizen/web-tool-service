@@ -10,7 +10,7 @@ import pytest
 
 from web_tool_service import net
 from web_tool_service.errors import ToolError
-from web_tool_service.net import MOST_BYTES, Fetcher, asks_for_email, check_url, is_public
+from web_tool_service.net import MOST_BYTES, End, Fetcher, asks_for_email, check_url, is_public
 
 
 class Site:
@@ -306,7 +306,7 @@ def test_limits():
                 begin = time.monotonic()
                 try:
                     page = await fetcher.fetch(f"http://a.test:{site.port}{path}")
-                    found[path] = (len(page.body), page.cut)
+                    found[path] = (len(page.body), page.end)
                 except ToolError as error:
                     found[path] = error.code
                 assert time.monotonic() - begin < 2
@@ -315,9 +315,9 @@ def test_limits():
     assert asyncio.run(run()) == {
         "/slow": "timeout",
         "/silent": "timeout",
-        "/endless": (MOST_BYTES, True),
-        "/bomb": (MOST_BYTES, True),
-        "/packed": (5, False),
+        "/endless": (MOST_BYTES, End.CUT),
+        "/bomb": (MOST_BYTES, End.CUT),
+        "/packed": (5, End.WHOLE),
         "/damaged": "site_failed",
         "/odd": "site_failed",
     }
@@ -349,8 +349,9 @@ def test_a_packed_page_that_breaks_off_is_not_whole():
             return {path: await fetcher.fetch(start + path) for path in pages}
 
     found = asyncio.run(run())
-    broken = {path: page.broken for path, page in found.items()}
+    broken = {path: page.end is End.BROKEN for path, page in found.items()}
     assert broken == dict.fromkeys(pages, False) | {"/half": True, "/end": True}
+    assert found["/whole"].end is End.WHOLE
     assert found["/whole"].body == found["/filled"].body == text
     assert found["/two"].body == text + b"more"
     assert 0 < len(found["/half"].body) < len(text) and text.startswith(found["/half"].body)

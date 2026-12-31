@@ -14,6 +14,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from enum import Enum
+from typing import Protocol
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
@@ -26,6 +28,13 @@ MOST_BYTES = 5_000_000
 MOST_PDF_BYTES = 50_000_000
 # The most that is unpacked at once.
 PIECE = 1 << 18
+# While a page is searched as it arrives, nothing of it is kept, so it can be much larger.
+MOST_SEARCHED = 500_000_000
+SEARCH_SECONDS = 150
+# How much of a page says what it is.
+START = 8_192
+GZIP = b"\x1f\x8b"
+PACKED = ("application/gzip", "application/x-gzip", "application/octet-stream")
 PDF = "application/pdf"
 REDIRECTS = 5
 
@@ -140,27 +149,49 @@ class _Checked(httpcore.AsyncNetworkBackend):
         await asyncio.sleep(seconds)
 
 
+class End(Enum):
+    """Why no more of a page was read."""
+
+    WHOLE = "there was no more"
+    OPEN = "the connection ended, and the site did not say whether that was all"
+    CUT = "it is larger than may be read"
+    BROKEN = "it broke off on its way"
+    LATE = "the time was over"
+    ENOUGH = "the search needs no more"
+
+
+class Search(Protocol):
+    """Gets a page as it arrives, if it wants that."""
+
+    def takes(self, start: bytes, content_type: str, charset: str | None) -> bool: ...
+
+    def feed(self, piece: bytes) -> None: ...
+
+    @property
+    def enough(self) -> bool: ...
+
+
 @dataclass
 class Page:
     url: str
     content_type: str
     charset: str | None
-    body: bytes
-    # There was more than is read.
-    cut: bool
-    # It ended before its end.
-    broken: bool
+    # None if a search got it.
+    body: bytes | None
+    # How many bytes were read, after unpacking, and why no more.
+    read: int
+    end: End
     # The bytes of all of it, if the site says so, and whether that is packed by gzip.
     size: int | None = None
     packed: bool = False
 
-    def out_of(self) -> str:
-        """The full size, to go on after how much was read."""
-        if self.size is None:
-            return ""
-        if self.packed:
-            return f". Packed, all of it has {in_words(self.size)}"
-        return f" of {in_words(self.size)}"
+    def part(self, why: str = "") -> str:
+        """How much of it was read."""
+        packed = ""
+        of = f" of {in_words(self.size)}" if self.size else ""
+        if of and self.packed:
+            of, packed = "", f". Packed, all of it has {in_words(self.size)}"
+        return f"{in_words(self.read)}{of}{why}{packed}"
 
 
 def in_words(size: int) -> str:
@@ -203,6 +234,15 @@ def asks_for_email(url: str) -> bool:
     return asks and parts.scheme.lower() == "https"
 
 
+@dataclass
+class _Call:
+    # The address that the client gave.
+    asked: str
+    email: str | None
+    search: Search | None
+    limit: asyncio.Timeout
+
+
 class Fetcher:
     """What it is made with is only changed by tests. There is no setting for it."""
 
@@ -212,28 +252,29 @@ class Fetcher:
         allow: Callable[[Address], bool] = is_public,
         ssl_context: ssl.SSLContext | None = None,
         seconds: float = ALL_SECONDS,
+        search_seconds: float = SEARCH_SECONDS,
     ):
         self._resolve = resolve
         self._allow = allow
         self._ssl = ssl_context or ssl.create_default_context()
         self._seconds = seconds
+        self._search_seconds = search_seconds
         self._few = asyncio.Semaphore(4)
 
-    async def fetch(self, url: str, email: str | None = None) -> Page:
+    async def fetch(self, url: str, email: str | None = None, search: Search | None = None) -> Page:
         url = check_url(url)
         try:
-            async with asyncio.timeout(self._seconds), self._few:
-                return await self._follow(url, email)
+            async with asyncio.timeout(self._seconds) as limit, self._few:
+                return await self._follow(url, _Call(url, email, search, limit))
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
 
-    async def _follow(self, url: str, email: str | None) -> Page:
-        asked = url
+    async def _follow(self, url: str, call: _Call) -> Page:
         leads_on = "the page leads on to an address that is not followed"
         for _ in range(REDIRECTS + 1):
             host = urlsplit(url).hostname or ""
             try:
-                page, to = await self._get(url, email, asked)
+                page, to = await self._get(url, call)
             except _NotPublic as error:
                 message = "this address cannot be fetched"
                 raise ToolError(422, "not_public", message, str(error)) from None
@@ -260,15 +301,15 @@ class Fetcher:
             url = following
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
 
-    async def _get(self, url: str, email: str | None, asked: str) -> tuple[Page | None, str]:
-        """A page, or where it leads. `asked` is the address that the client gave."""
+    async def _get(self, url: str, call: _Call) -> tuple[Page | None, str]:
+        """A page, or where it leads."""
         parts = urlsplit(url)
         default = {"http": 80, "https": 443}[parts.scheme]
         host = parts.netloc.lower().removesuffix(f":{default}")
         asks = asks_for_email(url)
         headers = {
             "Host": host,
-            "User-Agent": "web-tool-service" + (f" ({email})" if asks and email else ""),
+            "User-Agent": "web-tool-service" + (f" ({call.email})" if asks and call.email else ""),
             "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.5",
             "Accept-Encoding": "gzip",
             "Connection": "close",
@@ -289,9 +330,9 @@ class Fetcher:
             if answer.status in (301, 302, 303, 307, 308) and "location" in found:
                 return None, found["location"]
             if answer.status != 200:
-                message = _refusal(url, asked, answer.status, found.get("retry-after", ""))
+                message = _refusal(url, call.asked, answer.status, found.get("retry-after", ""))
                 detail = None
-                if asks and not email:
+                if asks and not call.email:
                     detail = "it asks programs for an email address, and none is set"
                 raise ToolError(502, "site_failed", message, detail)
             encoding = found.get("content-encoding", "identity").strip().lower()
@@ -299,6 +340,8 @@ class Fetcher:
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")
             kind, _, rest = found.get("content-type", "").partition(";")
             kind = kind.strip().lower()
+            charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
+            charset = charset and charset[1]
             packed = "gzip" in encoding
             length = found.get("content-length", "")
             # In parts, the page ends where they do, whatever its length is said to be.
@@ -306,11 +349,51 @@ class Fetcher:
             stream = answer.aiter_stream()
             if packed:
                 stream = _unpacked(stream)
-            body, cut, broken = await _read(stream, kind)
-        charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", rest, re.IGNORECASE)
-        charset = charset and charset[1]
+            start, stream = await _peek(stream)
+            if start.startswith(GZIP):
+                # A file that is packed itself. What is in it says what it is.
+                packed, kind = True, "" if kind in PACKED else kind
+                start, stream = await _peek(_unpacked(stream))
+            search = call.search
+            if search and not is_pdf(kind, start) and search.takes(start, kind, charset):
+                body = None
+                read, end = await self._pour(stream, search, call.limit)
+            else:
+                body, end = await _read(stream, kind)
+                read = len(body)
+            if end is End.WHOLE and not (packed or length or "transfer-encoding" in found):
+                end = End.OPEN
         size = int(length) if sized else None
-        return Page(url, kind, charset, body, cut, broken, size, packed), ""
+        return Page(url, kind, charset, body, read, end, size, packed), ""
+
+    async def _pour(self, stream, search: Search, limit: asyncio.Timeout) -> tuple[int, End]:
+        """Gives a page to a search as it arrives. What was searched counts, however it ends."""
+        now = asyncio.get_running_loop().time
+        until = now() + self._search_seconds
+        # The last piece may still be searched then.
+        limit.reschedule(until + 10)
+        read = 0
+        try:
+            while now() < until:
+                async with asyncio.timeout_at(until):
+                    piece = await anext(stream, None)
+                if piece is None:
+                    return read, End.WHOLE
+                room = MOST_SEARCHED - read
+                read += len(piece[:room])
+                # In a thread, so that other calls go on.
+                await asyncio.to_thread(search.feed, piece[:room])
+                if search.enough:
+                    return read, End.ENOUGH
+                if len(piece) > room:
+                    return read, End.CUT
+        except TimeoutError:
+            return read, End.LATE
+        except (_BrokenOff, zlib.error, OSError):
+            return read, End.BROKEN
+        except (httpcore.TimeoutException, httpcore.NetworkError, httpcore.ProtocolError):
+            return read, End.BROKEN
+        return read, End.LATE
 
 
 def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
@@ -359,18 +442,40 @@ def is_pdf(kind: str, body: bytes | bytearray) -> bool:
     return kind == PDF or body.startswith(b"%PDF-")
 
 
-async def _read(stream, kind: str) -> tuple[bytes, bool, bool]:
-    """The body up to its limit, whether there was more, and whether it broke off."""
+async def _peek(stream) -> tuple[bytes, AsyncIterator[bytes]]:
+    """How a page starts, and all of it."""
+    start = bytearray()
+    broken = False
+    try:
+        async for piece in stream:
+            start += piece
+            if len(start) >= START:
+                break
+    except _BrokenOff:
+        broken = True
+
+    async def whole():
+        yield bytes(start)
+        if broken:
+            raise _BrokenOff
+        async for piece in stream:
+            yield piece
+
+    return bytes(start), whole()
+
+
+async def _read(stream, kind: str) -> tuple[bytes, End]:
+    """The body up to its limit."""
     body = bytearray()
     try:
         async for piece in stream:
             body += piece
             most = MOST_PDF_BYTES if is_pdf(kind, body) else MOST_BYTES
             if len(body) > most:
-                return bytes(body[:most]), True, False
+                return bytes(body[:most]), End.CUT
     except _BrokenOff:
-        return bytes(body), False, True
-    return bytes(body), False, False
+        return bytes(body), End.BROKEN
+    return bytes(body), End.WHOLE
 
 
 async def _unpacked(stream) -> AsyncIterator[bytes]:

@@ -6,12 +6,14 @@ import json
 
 import httpcore
 import pytest
-from pdfs import pdf
+from pdfs import WHITE, pdf
 from test_net import Site, answer, here, names, unsized
 
 from web_tool_service import net
+from web_tool_service import pdf as pdf_module
 from web_tool_service import tools as module
 from web_tool_service.errors import ToolError
+from web_tool_service.find import OTHERS
 from web_tool_service.net import Fetcher
 from web_tool_service.search import Searcher
 from web_tool_service.server import make_app
@@ -107,12 +109,13 @@ def test_a_pdf_on_the_web_is_read():
     assert second["text"].startswith("[page 2 of 2: ")
 
 
-def fetch(answers, path="/", **arguments):
+def fetch(answers, path="/", seconds=30, **arguments):
     """What the tool gives for a page of a.test, or its error."""
 
     async def run():
         async with Site(answers) as site:
-            tools = Tools(Fetcher(names(a_test="127.0.0.1", b_test="127.0.0.1"), here))
+            resolve = names(a_test="127.0.0.1", b_test="127.0.0.1")
+            tools = Tools(Fetcher(resolve, here, search_seconds=seconds))
             url = f"http://a.test:{site.port}{path}"
             try:
                 return await tools.call("fetch_url", {"url": url, **arguments})
@@ -186,6 +189,162 @@ def test_the_source_is_given_as_it_is():
     result = fetch({"/": answer(pdf(b"A line that is long enough"))}, raw=True)
     assert "A line that is long enough" in result["text"]
     assert result["notes"] == ["raw does nothing for a PDF"]
+
+
+def part_without(phrase):
+    return f'No line in the part that was searched has all words of: "{phrase}". {OTHERS}\n'
+
+
+def rows(count, **special):
+    """A text with numbered lines, and some others in between."""
+    special = {int(number[1:]): text for number, text in special.items()}
+    return "".join(special.get(n, f"{n};one more row of a table") + "\n" for n in range(1, count))
+
+
+LARGE = rows(300_000, n299_000="299000;Müller, Ännchen;x")
+
+
+async def _packed_chunks(writer):
+    """In odd parts, so that letters and lines are split."""
+    writer.write(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Type: text/plain\r\n")
+    writer.write(b"Transfer-Encoding: chunked\r\n\r\n")
+    packed = gzip.compress(LARGE.encode())
+    for begin in range(0, len(packed), 4_999):
+        part = packed[begin : begin + 4_999]
+        writer.write(b"%x\r\n" % len(part) + part + b"\r\n")
+        await writer.drain()
+    writer.write(b"0\r\n\r\n")
+    await writer.drain()
+
+
+def test_phrases_are_found_far_behind_the_limit_for_pages():
+    assert len(LARGE) > net.MOST_BYTES * 1.5
+    text = {"Content_Type": "text/csv; charset=utf-8"}
+    latin = {"Content_Type": "text/csv; charset=iso-8859-1"}
+    for page in [
+        answer(LARGE.encode(), **text),
+        answer(LARGE.encode("latin-1"), **latin),
+        _packed_chunks,
+        # A file that is packed, and not only its way here.
+        answer(gzip.compress(LARGE.encode()), Content_Type="application/gzip"),
+    ]:
+        result = fetch({"/": page}, find=["ännchen müller", "nobody"])
+        assert result["text"] == (
+            f'No line has all words of: "nobody". {OTHERS}\n\n"ännchen müller": 1 place\n'
+            "line 299000: 299000;Müller, Ännchen;x\n"
+        )
+        assert result["notes"] == ["searched all of it: 9.2 MB"]
+
+
+def test_not_found_never_stands_for_what_was_not_read(monkeypatch):
+    part = part_without("nobody")
+    body, kind = LARGE.encode(), {"Content_Type": "text/plain"}
+
+    async def breaks_off(writer):
+        writer.write(answer(body, **kind)[:6_000_000])
+        await writer.drain()
+
+    async def stops(writer):
+        writer.write(answer(body, **kind)[:6_000_000])
+        await writer.drain()
+        await asyncio.sleep(5)
+
+    def notes(page, **more):
+        result = fetch({"/": page}, find=["nobody"], **more)
+        assert result["text"] == part
+        return result["notes"]
+
+    late = "searched only the first 6 MB of 9.2 MB, as the rest did not arrive"
+    assert notes(breaks_off) == [late]
+    packed = gzip.compress(body)
+    assert notes(unsized(packed[:-10]))[0].endswith(", as the rest did not arrive")
+    # Without a length, a page that broke off looks like a whole one.
+    assert notes(unsized(b"short", packed=False)) == [
+        "searched all that arrived: 1 kB. The site did not say whether that was the whole page"
+    ]
+    assert notes(stops, seconds=0.5) == [late.replace("rest did not arrive", "time was over")]
+    monkeypatch.setattr(net, "MOST_SEARCHED", 7_000_000)
+    most = "searched only the first 7 MB{}, which is the most that is searched"
+    assert notes(answer(body, **kind)) == [most.format(" of 9.2 MB")]
+    size = net.in_words(len(packed))
+    assert notes(answer(packed, Content_Encoding="gzip", **kind)) == [
+        most.format("") + f". Packed, all of it has {size}"
+    ]
+    bomb = gzip.compress(gzip.compress(b"\0" * 300_000_000))
+    assert notes(answer(bomb, Content_Encoding="gzip", **kind))[0].startswith(most.format(""))
+
+
+def test_a_search_ends_when_it_has_enough():
+    result = fetch({"/": answer(LARGE.encode(), Content_Type="text/plain")}, find=["row table"])
+    assert result["text"].startswith('"row table": the first 10 places. There are more\nline 1: 1;')
+    (note,) = result["notes"]
+    assert note.startswith("searched only the first ")
+    assert note.endswith(" of 9.2 MB, as there were enough places by then")
+
+
+def test_the_text_of_a_page_is_searched_or_its_source():
+    html = {"Content_Type": "text/html"}
+    small = b"<p>Ann <b>Lee</b></p>\n<script>ann = lee</script>"
+    result = fetch({"/": answer(small, **html)}, find=["ann lee"])
+    assert result["text"] == '"ann lee": 1 place\nline 1: Ann Lee\n'
+    assert result["notes"] == ["searched the text of the whole page, and not its source"]
+    result = fetch({"/": answer(small, **html)}, find=["ann lee"], raw=True)
+    assert "line 1: <p>Ann <b>Lee</b></p>\nline 2: <script>ann = lee" in result["text"]
+    assert result["notes"] == ["searched all of it: 1 kB"]
+    # The text is searched behind the limit for what is given, but not that of the source.
+    long = b"<p>row</p>\n" * 450_000 + b"<p>Ann</p>" + b" " * 1_000_000 + b"<p>Lee"
+    result = fetch({"/": answer(long, **html)}, find=["ann", "lee"])
+    assert result["text"].startswith(part_without("lee") + '\n"ann": 1')
+    assert result["notes"] == [
+        "searched only the text of the first 5 MB of 6 MB. With raw, up to 500 MB of its source "
+        "are searched"
+    ]
+    result = fetch({"/": answer(long, **html)}, find=["ann", "lee"], raw=True)
+    assert "line 450001: … " in result["text"] and "No line" not in result["text"]
+
+
+def test_the_pages_of_a_pdf_are_searched():
+    body = pdf(b"A long page of the very first kind", b"Another kind of page\nwith the word page")
+    kind = {"Content_Type": "application/pdf"}
+    result = fetch({"/": answer(body, **kind)}, find=["page", "text of the file"])
+    # What the service says of the pages is not searched.
+    lines = result["text"].splitlines()
+    assert lines[0] == f'No line has all words of: "text of the file". {OTHERS}'
+    assert lines[2:4] == ['"page": 3 places', "page 1, line 1: A long page of the very first kind"]
+    assert lines[4] == "page 2, line 1: Another kind of page"
+    assert lines[5].startswith("page 2, line ") and lines[5].endswith(": with the word page")
+    assert result["notes"] == ["searched all pages: 2"]
+    result = fetch({"/": answer(body)}, find=["first"], first_page=2)
+    assert result["text"] == part_without("first")
+    assert result["notes"] == ["searched only pages 2-2 of 2"]
+
+
+def test_pages_that_are_pictures_are_named(monkeypatch):
+    has = pdf_module.missing
+    without = lambda *names: ["tesseract"] if names == ("tesseract",) else has(*names)  # noqa: E731
+    monkeypatch.setattr(pdf_module, "missing", without)
+    body = answer(pdf(b"A line that is long enough", *[WHITE] * 6), Content_Type="application/pdf")
+    result = fetch({"/": body}, find=["nobody"])
+    assert result["text"] == part_without("nobody")
+    assert result["notes"] == [
+        "searched only pages 1-6 of 7. Call fetch_url again with first_page 7 for more",
+        "pictures that could not be read, or empty: page 2, 3, 4, 5, 6",
+    ]
+
+
+def test_what_find_can_be():
+    page = {"/": answer(b"some words", Content_Type="text/plain")}
+    for empty in ([], [""], [" ", "", "\u0301"]):
+        assert fetch(page, find=empty)["text"] == "some words"
+    assert "1 place" in fetch(page, find=["", "words"])["text"]
+    for wrong, message in [
+        ("words", "find must be a list of strings"),
+        ([1], "find must be a list of strings"),
+        (["a"] * 21, "find can have at most 20 entries"),
+        (["a" * 201], "a phrase in find can have at most 200 characters"),
+    ]:
+        error = fetch(page, find=wrong)
+        assert (error.code, error.message) == ("invalid_request", message)
 
 
 def test_a_file_comes_with_the_call():
