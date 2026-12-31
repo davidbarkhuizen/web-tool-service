@@ -12,12 +12,22 @@ def result(number, **more):
     return {"title": f"T{number}", "url": f"https://{number}.example/", "content": "c"} | more
 
 
-def search(answer, query="a question", status=200, wait=0.0, seconds=5.0):
-    """What comes of a search, and what the stand-in for SearXNG got."""
+def engine(name, *categories, enabled=True):
+    return {"name": name, "categories": ["general", *categories], "enabled": enabled}
+
+
+def search(answer, query="a question", status=200, wait=0.0, seconds=5.0, engines=None):
+    """What comes of a search, and what the stand-in for SearXNG got. `engines` are those that
+    it says it has."""
     asked = []
 
     async def serve(reader, writer):
         head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        if head.startswith("GET /config "):
+            body = json.dumps({"engines": engines}).encode() if engines else b"no"
+            writer.write(b"HTTP/1.1 200 X\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            await writer.drain()
+            return writer.close()
         length = int(head.lower().split("content-length: ")[1].split("\r\n")[0])
         asked.append((head.splitlines()[0], (await reader.readexactly(length)).decode()))
         await asyncio.sleep(wait)
@@ -76,6 +86,35 @@ def test_engines_that_failed_are_named():
     assert (error.status, error.code) == (502, "search_failed")
     assert error.detail == "duckduckgo (CAPTCHA), brave (too many requests)"
     assert search({"results": []})[0] == {"text": "Nothing was found.", "notes": []}
+
+
+def test_nothing_found_is_not_the_same_as_nobody_answered():
+    failed = [["duckduckgo", "CAPTCHA"], ["brave", "timeout"]]
+    nothing = {"results": [], "unresponsive_engines": failed}
+    both = [engine("duckduckgo", "web"), engine("brave")]
+    # Those that do not search the web, or are off, say nothing about it.
+    others = [
+        engine("currency", "currency"),
+        engine("words", "translate"),
+        engine("off", enabled=False),
+        {"name": "pictures", "categories": ["images"], "enabled": True},
+    ]
+    found, _ = search(nothing, engines=[*both, *others, engine("mwmbl"), engine("bing", "web")])
+    assert found == {
+        "text": "Nothing was found by mwmbl, bing. Other engines did not answer, so there may "
+        "be something.",
+        "notes": ["these engines did not answer: duckduckgo (CAPTCHA), brave (timeout)"],
+    }
+    error = fails(nothing, engines=[*both, *others])
+    assert error.message == "no search engine answered. Whether there is something is not known"
+    # An odd list of engines is no reason to claim either.
+    for engines in (None, [1, {"name": 1}, {"name": "x", "categories": 1, "enabled": True}]):
+        error = fails(nothing, engines=engines)
+        assert error.code == "search_failed"
+        assert error.message == (
+            "nothing was found, but engines did not answer. Whether there is something is not known"
+        )
+        assert error.detail == "duckduckgo (CAPTCHA), brave (timeout)"
 
 
 def test_searxng_that_does_not_work():

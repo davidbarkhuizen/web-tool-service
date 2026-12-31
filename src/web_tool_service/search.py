@@ -13,9 +13,12 @@ RESULTS = 10
 MOST_QUERY = 400
 MOST_BYTES = 5_000_000
 SECONDS = 25
+CONFIG_SECONDS = 3
 
 # In characters.
 TITLE, SUMMARY = 200, 500
+
+DID_NOT = "these engines did not answer: "
 
 
 def check_address(address: str) -> str:
@@ -60,16 +63,15 @@ class Searcher:
             message = f"query can have at most {MOST_QUERY} characters"
             raise ToolError(400, "invalid_request", message)
         found = await self._ask(query)
-        failed = [
-            f"{_line(engine[0], 40)} ({_line(engine[1], 60)})"
+        silent = [
+            (engine[0], f"{_line(engine[0], 40)} ({_line(engine[1], 60)})")
             for engine in found.get("unresponsive_engines") or []
             if isinstance(engine, list) and len(engine) > 1
         ]
+        failed = ", ".join(shown for _, shown in silent)
         results = [r for r in found.get("results") or [] if isinstance(r, dict) and r.get("url")]
         if failed and not results:
-            # Not the same as a search that finds nothing.
-            message = "no search engine answered. Whether there is something is not known"
-            raise ToolError(502, "search_failed", message, _line(", ".join(failed), 250))
+            return await self._nothing([name for name, _ in silent], failed)
         entries = []
         for number, result in enumerate(results[:RESULTS], 1):
             lines = [f"{number}. {_line(result.get('title'), TITLE) or '(no title)'}"]
@@ -80,24 +82,62 @@ class Searcher:
             entries.append("\n".join(lines))
         notes = ["these are summaries by search engines. Fetch a page to check what it says"]
         if failed:
-            notes.append(_line("these engines did not answer: " + ", ".join(failed), 250))
+            notes.append(_line(DID_NOT + failed, 250))
         if not entries:
             return {"text": "Nothing was found.", "notes": []}
         return {"text": "\n\n".join(entries), "notes": notes}
 
+    async def _nothing(self, silent: list, failed: str) -> dict:
+        """An empty list of results says "nothing was found" only for engines that answered."""
+        engines = await self._engines()
+        answered = [name for name in engines if name not in silent]
+        if answered:
+            names = _line(", ".join(answered), 250)
+            rest = "Other engines did not answer, so there may be something."
+            text = f"Nothing was found by {names}. {rest}"
+            return {"text": text, "notes": [_line(DID_NOT + failed, 250)]}
+        begin = "no search engine answered"
+        if not engines:
+            begin = "nothing was found, but engines did not answer"
+        message = f"{begin}. Whether there is something is not known"
+        raise ToolError(502, "search_failed", message, _line(failed, 250))
+
+    async def _engines(self) -> list[str]:
+        """Those that are asked for each search. An answer does not say which ones they were."""
+        try:
+            engines = (await self._request("GET", "/config", CONFIG_SECONDS)).get("engines")
+        except ToolError:
+            return []
+        # Others are asked only if the words fit, such as those for currencies.
+        return [
+            engine["name"]
+            for engine in (engines if isinstance(engines, list) else [])
+            if isinstance(engine, dict)
+            and isinstance(engine.get("name"), str)
+            and engine.get("enabled") is True
+            and isinstance(engine.get("categories"), list)
+            and "general" in engine["categories"]
+            and all(category in ("general", "web") for category in engine["categories"])
+        ]
+
     async def _ask(self, query: str) -> dict:
-        limit = dict.fromkeys(("connect", "read", "write", "pool"), self._seconds)
         # Not in the address, which a log could have.
         body = urlencode({"q": query, "format": "json"}).encode()
         headers = {
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json",
         }
+        return await self._request("POST", "/search", self._seconds, headers, body)
+
+    async def _request(
+        self, method: str, path: str, seconds: float, headers=None, body=None
+    ) -> dict:
+        limit = dict.fromkeys(("connect", "read", "write", "pool"), seconds)
         try:
             async with httpcore.AsyncConnectionPool() as pool:
-                url = self._address + "/search"
+                url = self._address + path
                 answer = pool.stream(
-                    "POST", url, headers=headers, content=body, extensions={"timeout": limit}
+                    method, url, headers=headers, content=body, extensions={"timeout": limit}
                 )
                 async with answer as answer:
                     if answer.status == 403:

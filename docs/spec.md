@@ -79,6 +79,8 @@ A result of `fetch_url`:
 
 If all search engines failed, that is `search_failed`, and not a result without entries: a client must be able to tell "nothing exists" from "nobody answered".
 
+If some engines failed and the others found nothing, that is a result. Its text names those that found nothing, and a note those that failed. SearXNG does not say in its answer which engines it asked, so the service then asks it for its list, `/config`. Engines for currencies or translations do not count, as they are asked only for some words. Without that list, it is `search_failed`, and the message says that not all is known.
+
 **Errors of its own**
 
 | Status | `code` | When |
@@ -90,7 +92,7 @@ If all search engines failed, that is `search_failed`, and not a result without 
 | 422 | `bad_pdf` | It is damaged, no PDF, needs a password, or has fewer pages |
 | 424 | `missing` | SearXNG, or Poppler. `detail` says which |
 | 502 | `site_failed` | No connection, a wrong certificate, a status other than 200, a redirect that is not followed |
-| 502 | `search_failed` | |
+| 502 | `search_failed` | No engine answered, or that is not known |
 | 503 | `no_sandbox` | |
 | 504 | `timeout` | |
 
@@ -170,7 +172,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Limits:** a site that is slow, silent or endless; a small file that unpacks to a huge one; redirects in a circle
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
-- **Search:** some engines failed, all failed, no SearXNG
+- **Search:** some engines failed, with and without results from the others, all failed, no SearXNG
 - **Access:** no secret, a wrong one, an `Origin`, a foreign `Host`
 - **By hand:** the trial of section 5 again before each release, as engines change
 

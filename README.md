@@ -151,6 +151,7 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 |---|---|
 | `no search engine answered`, with `timeout` for all | Your connection was probably gone for a moment. Try again after half a minute |
 | The same, with `CAPTCHA`, `access denied` or `too many requests` | The engines refuse you for now. Wait, or [update SearXNG](#update) |
+| `Nothing was found by …. Other engines did not answer` | Some engines found nothing, and those in the note failed. Try other words, or wait |
 | `SearXNG does not run at …` | Start it. If it was started just now, wait some seconds |
 | `SearXNG does not give JSON` | Its `settings.yml` needs `formats: [html, json]` under `search`, as [here](searxng/settings.yml) |
 | `cannot use port 7392` | It runs already, or another program has the port. See `--port` |
