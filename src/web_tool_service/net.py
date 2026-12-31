@@ -229,6 +229,13 @@ def check_url(url: str) -> str:
     return url
 
 
+# Only a hint. The archive is another stranger, so the client decides whether it gets the address.
+ARCHIVE = (
+    "An old copy of a public page may be in the Wayback Machine: fetch "
+    "https://web.archive.org/web/2/ with the whole address behind it"
+)
+
+
 def asks_for_email(url: str) -> bool:
     """Not without encryption, as others could read it on the way."""
     parts = urlsplit(url)
@@ -350,6 +357,10 @@ class Fetcher:
                 about_key = self._about_key(url, call)
                 if about_key and answer.status in (401, 403):
                     message += f". {about_key.capitalize()}"
+                # What needs a key is in no archive, and its address is nobody else's business.
+                keys = about_key or self.keys.has(call.asked)
+                if answer.status in (403, 404, 410) and not keys and not _archived(call.asked):
+                    message += f". {ARCHIVE}"
                 detail = None
                 if asks and not call.email:
                     detail = "it asks programs for an email address, and none is set"
@@ -441,6 +452,11 @@ def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
     elif status == 503 and wait:
         message += f". Try again in {wait}"
     return message
+
+
+def _archived(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    return host == "archive.org" or host.endswith(".archive.org")
 
 
 def _short(text: str, most: int) -> str:

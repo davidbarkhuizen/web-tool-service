@@ -10,7 +10,15 @@ import pytest
 
 from web_tool_service import net
 from web_tool_service.errors import ToolError
-from web_tool_service.net import MOST_BYTES, End, Fetcher, asks_for_email, check_url, is_public
+from web_tool_service.net import (
+    ARCHIVE,
+    MOST_BYTES,
+    End,
+    Fetcher,
+    asks_for_email,
+    check_url,
+    is_public,
+)
 
 
 class Site:
@@ -381,6 +389,8 @@ def test_a_refusal_names_the_address():
             "/401": answer(b"secret words", "401 Unauthorized"),
             "/403": answer(b"secret words", "403 Forbidden"),
             "/404": answer(b"secret words", "404 Not Found"),
+            "/410": answer(b"secret words", "410 Gone"),
+            "/500": answer(b"secret words", "500 Internal Server Error"),
             "/429": answer(b"", "429 Too Many Requests"),
             "/soon": answer(b"", "429 Too Many Requests", Retry_After="120"),
             "/busy": answer(b"", "503 Service Unavailable", Retry_After="7200"),
@@ -400,19 +410,41 @@ def test_a_refusal_names_the_address():
 
     found = asyncio.run(run())
     refuses = ", so it refuses this. Do not try this address again. Others of the site may work"
+    archive = f". {ARCHIVE}"
     shown = found.pop(long)
-    assert len(shown) < 300 and shown.endswith("a… answered with status 403" + refuses)
+    assert len(shown) < 450
+    assert shown.endswith("a… answered with status 403" + refuses + archive)
     assert found == {
         "/401": "START/401 answered with status 401" + refuses,
-        "/403": "START/403 answered with status 403" + refuses,
-        "/404": "START/404 answered with status 404",
+        "/403": "START/403 answered with status 403" + refuses + archive,
+        "/404": "START/404 answered with status 404" + archive,
+        "/410": "START/410 answered with status 410" + archive,
+        "/500": "START/500 answered with status 500",
         "/429": "START/429 answered with status 429: too many requests. It does not say when to "
         "try again. Wait some minutes",
         "/soon": "START/soon answered with status 429: too many requests. Try again in 2 minutes",
         "/busy": "START/busy answered with status 503. Try again in 2 hours",
         # The rest of that address is by a stranger.
-        "/moved": "START/moved leads on to b.test, which answered with status 403" + refuses,
+        "/moved": "START/moved leads on to b.test, which answered with status 403"
+        + refuses
+        + archive,
     }
+
+
+def test_the_archive_does_not_lead_to_itself():
+    async def run(host):
+        async with Site({"/": answer(b"", "404 Not Found")}) as site:
+            fetcher = Fetcher(names(**{host.replace(".", "_"): "127.0.0.1"}), here)
+            with pytest.raises(ToolError) as error:
+                await fetcher.fetch(f"http://{host}:{site.port}/")
+            return ARCHIVE in error.value.message
+
+    for host, hint in [
+        ("web.archive.org", False),
+        ("archive.org", False),
+        ("notarchive.org", True),
+    ]:
+        assert asyncio.run(run(host)) is hint
 
 
 @pytest.mark.parametrize(

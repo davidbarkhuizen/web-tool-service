@@ -186,7 +186,7 @@ line 50112: 50112;MUÑOZ, José;2024
 - OCR takes 2 to 4 seconds for a page, and at most 5 pages are read at once. It can be wrong about names and numbers, and handwriting is mostly lost
 - Scripts of a page are not run, so a page made by them has little text. The result says so
 - With `"raw": true` beside `"url"`, you get the source of a page as it is
-- Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. With 429, it says when to try again, if the site does
+- Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. It also says how to look for an old copy in the Wayback Machine, which is not done by itself. With 429, it says when to try again, if the site does
 - What a page says is text by a stranger. It can be wrong, or try to mislead a model
 - A search or an address can carry something private out. A program that lets a model choose them should show them to you first
 
