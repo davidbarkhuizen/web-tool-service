@@ -7,6 +7,7 @@ from codecs import IncrementalDecoder
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .keys import Hider
 from .net import MOST_SEARCHED, End, Page, in_words
 from .page import decoder_for
 from .pdf import Pages
@@ -194,8 +195,10 @@ class Finder:
 class PageSearch:
     """Finds phrases in what `fetch_url` gets."""
 
-    def __init__(self, phrases: list[str], raw: bool):
+    def __init__(self, phrases: list[str], raw: bool, hide: Hider):
         self._finder = Finder(phrases)
+        # Before the search, as what is shown can begin in the middle of a key.
+        self._hide = hide
         self._raw = raw
         self._decoder: IncrementalDecoder | None = None
 
@@ -204,7 +207,7 @@ class PageSearch:
         return self._decoder is not None
 
     def feed(self, piece: bytes) -> None:
-        self._finder.feed(self._decoder.decode(piece))
+        self._finder.feed(self._hide(self._decoder.decode(piece), last=False))
 
     @property
     def enough(self) -> bool:
@@ -212,7 +215,7 @@ class PageSearch:
 
     def in_page(self, page: Page) -> tuple[str, list[str]]:
         """What was found in a page that was searched as it arrived."""
-        self._finder.feed(self._decoder.decode(b"", True), last=True)
+        self._finder.feed(self._hide(self._decoder.decode(b"", True)), last=True)
         whole = page.end is End.WHOLE
         note = f"searched all of it: {in_words(page.read)}"
         if page.end is End.OPEN:
@@ -228,7 +231,7 @@ class PageSearch:
 
     def in_text(self, text: str, page: Page) -> tuple[str, list[str]]:
         """What is found in the text of a page that had to be read as a whole."""
-        self._finder.feed(text, last=True)
+        self._finder.feed(self._hide(text), last=True)
         whole = page.end is End.WHOLE
         note = "searched the text of the whole page, and not its source"
         if page.end is End.OPEN:
@@ -249,7 +252,7 @@ class PageSearch:
             text = part.partition("\n")[2] + "\n"
             begins.append(line)
             line += text.count("\n")
-            self._finder.feed(text)
+            self._finder.feed(self._hide(text))
         self._finder.feed("", last=True)
 
         def name(line: int) -> str:

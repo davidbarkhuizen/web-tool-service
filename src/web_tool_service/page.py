@@ -30,21 +30,18 @@ _NO_ENCODINGS = {"idna", "punycode", "raw-unicode-escape", "undefined", "unicode
 _HEADINGS = {f"h{n}": "#" * n + " " for n in range(1, 7)}
 
 
+def cut(text: str, notes: list[str]) -> str:
+    """As much of a text as is given, which the notes then say."""
+    if len(text) > MOST_CHARACTERS:
+        notes.append(f"the text was cut off after {MOST_CHARACTERS} characters")
+    return text[:MOST_CHARACTERS]
+
+
 def to_text(
     body: bytes, content_type: str, charset: str | None, url: str, raw: bool = False
 ) -> tuple[str, list[str]]:
-    """The text, or with `raw` the source, and what the model has to know about it."""
-    text, notes = whole_text(body, content_type, charset, url, raw)
-    if len(text) > MOST_CHARACTERS:
-        text = text[:MOST_CHARACTERS]
-        notes.append(f"the text was cut off after {MOST_CHARACTERS} characters")
-    return text, notes
-
-
-def whole_text(
-    body: bytes, content_type: str, charset: str | None, url: str, raw: bool = False
-) -> tuple[str, list[str]]:
-    """The same, however long it is."""
+    """The text, or with `raw` the source, and what the model has to know about it. It can be
+    longer than what is given."""
     kind = content_type or _guess(body)
     if decoder := decoder_for(body, content_type, charset, raw):
         return decoder.decode(body, True), []

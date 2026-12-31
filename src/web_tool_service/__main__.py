@@ -15,6 +15,8 @@ from pathlib import Path
 
 import uvicorn
 
+from .keys import BadKeys, default_path, read_keys
+from .net import Fetcher
 from .pdf import LANGUAGES, Reader
 from .search import ADDRESS, Searcher
 from .server import make_app
@@ -80,6 +82,10 @@ def main() -> None:
         "--languages", default=LANGUAGES, metavar="LANGUAGES",
         help="for OCR, such as deu+eng, each with its package. Default: eng",
     )  # fmt: skip
+    parser.add_argument(
+        "--keys", type=Path, metavar="FILE",
+        help=f"with keys for single sites. Default: {default_path()}, if it is there",
+    )  # fmt: skip
     options = parser.parse_args()
     port = options.port
     if not re.fullmatch(r"[A-Za-z][A-Za-z_]*(\+[A-Za-z][A-Za-z_]*)*", options.languages):
@@ -88,7 +94,11 @@ def main() -> None:
         searcher = Searcher(options.searxng)
     except ValueError as error:
         parser.error(f"--searxng {error}")
-    tools = Tools(searcher=searcher, reader=Reader(languages=options.languages))
+    try:
+        keys = read_keys(options.keys or default_path(), needed=options.keys is not None)
+    except BadKeys as error:
+        sys.exit(f"cannot use the keys: {error}")
+    tools = Tools(Fetcher(keys=keys), searcher=searcher, reader=Reader(languages=options.languages))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # uvicorn ends by sending itself the signal again. Without this, that would leave the file.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

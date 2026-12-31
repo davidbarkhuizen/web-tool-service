@@ -439,15 +439,21 @@ def test_when_to_try_again(text, wait):
     assert net.wait_in_words(text, now) == wait
 
 
-def test_certificates_are_checked(tmp_path):
-    key, certificate = tmp_path / "key", tmp_path / "certificate"
+def certified(folder, *hosts):
+    """For a site with these names, and for a client that trusts it."""
+    key, certificate = folder / "key", folder / "certificate"
     command = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1"
-    names_in_it = ["-subj", "/CN=a.test", "-addext", "subjectAltName=DNS:a.test"]
+    known = "subjectAltName=" + ",".join(f"DNS:{host}" for host in hosts)
+    names_in_it = ["-subj", f"/CN={hosts[0]}", "-addext", known]
     files = ["-keyout", str(key), "-out", str(certificate)]
     subprocess.run([*command.split(), *names_in_it, *files], check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(certificate, key)
-    trusting = ssl.create_default_context(cafile=str(certificate))
+    return tls, ssl.create_default_context(cafile=str(certificate))
+
+
+def test_certificates_are_checked(tmp_path):
+    tls, trusting = certified(tmp_path, "a.test")
 
     async def run():
         found = []

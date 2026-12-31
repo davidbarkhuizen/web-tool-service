@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 import httpcore
 
 from .errors import ToolError
+from .keys import Key, Keys
 
 CONNECT_SECONDS = 5
 ALL_SECONDS = 30
@@ -184,6 +185,8 @@ class Page:
     # The bytes of all of it, if the site says so, and whether that is packed by gzip.
     size: int | None = None
     packed: bool = False
+    # Whether a key was sent, or why not, if there is one for the site.
+    about_key: str | None = None
 
     def part(self, why: str = "") -> str:
         """How much of it was read."""
@@ -241,6 +244,8 @@ class _Call:
     email: str | None
     search: Search | None
     limit: asyncio.Timeout
+    # For the address that the client gave, until it leads to another host.
+    key: Key | None
 
 
 class Fetcher:
@@ -253,19 +258,22 @@ class Fetcher:
         ssl_context: ssl.SSLContext | None = None,
         seconds: float = ALL_SECONDS,
         search_seconds: float = SEARCH_SECONDS,
+        keys: Keys | None = None,
     ):
         self._resolve = resolve
         self._allow = allow
         self._ssl = ssl_context or ssl.create_default_context()
         self._seconds = seconds
         self._search_seconds = search_seconds
+        self.keys = keys or Keys()
         self._few = asyncio.Semaphore(4)
 
     async def fetch(self, url: str, email: str | None = None, search: Search | None = None) -> Page:
         url = check_url(url)
         try:
             async with asyncio.timeout(self._seconds) as limit, self._few:
-                return await self._follow(url, _Call(url, email, search, limit))
+                key = self.keys.key_for(url)
+                return await self._follow(url, _Call(url, email, search, limit, key))
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
 
@@ -296,6 +304,8 @@ class Fetcher:
                 following = check_url(urljoin(url, to))
             except (ToolError, ValueError):
                 raise ToolError(502, "site_failed", leads_on, "a wrong address") from None
+            if call.key and call.key.is_in(following):
+                raise ToolError(502, "site_failed", leads_on, "it has the key in it")
             if urlsplit(url).scheme == "https" and urlsplit(following).scheme != "https":
                 raise ToolError(502, "site_failed", leads_on, "from https to http")
             url = following
@@ -314,6 +324,12 @@ class Fetcher:
             "Accept-Encoding": "gzip",
             "Connection": "close",
         }
+        # Once an address led to another host, the user has not seen where it goes. So the key
+        # is not sent any more, even if it leads back.
+        if call.key is not self.keys.key_for(url):
+            call.key = None
+        if call.key:
+            headers[call.key.header] = call.key.value
         limit = {"connect": CONNECT_SECONDS, "read": self._seconds, "write": CONNECT_SECONDS}
         # A pool for each request, so that nothing is left over from another one. It takes
         # no proxy from the environment.
@@ -331,6 +347,9 @@ class Fetcher:
                 return None, found["location"]
             if answer.status != 200:
                 message = _refusal(url, call.asked, answer.status, found.get("retry-after", ""))
+                about_key = self._about_key(url, call)
+                if about_key and answer.status in (401, 403):
+                    message += f". {about_key.capitalize()}"
                 detail = None
                 if asks and not call.email:
                     detail = "it asks programs for an email address, and none is set"
@@ -364,7 +383,17 @@ class Fetcher:
             if end is End.WHOLE and not (packed or length or "transfer-encoding" in found):
                 end = End.OPEN
         size = int(length) if sized else None
-        return Page(url, kind, charset, body, read, end, size, packed), ""
+        about_key = self._about_key(url, call)
+        return Page(url, kind, charset, body, read, end, size, packed, about_key), ""
+
+    def _about_key(self, url: str, call: _Call) -> str | None:
+        if call.key:
+            return "the key for this site was sent"
+        if not self.keys.has(url):
+            return None
+        if url == call.asked:
+            return "no key was sent, as that needs https and the usual port"
+        return "no key was sent, as another address led there"
 
     async def _pour(self, stream, search: Search, limit: asyncio.Timeout) -> tuple[int, End]:
         """Gives a page to a search as it arrives. What was searched counts, however it ends."""

@@ -1,7 +1,7 @@
 import pytest
 
 from web_tool_service.errors import ToolError
-from web_tool_service.page import MOST_CHARACTERS, to_text
+from web_tool_service.page import MOST_CHARACTERS, cut, to_text
 
 URL = "https://example.com/dir/page"
 
@@ -113,5 +113,6 @@ def test_xml_says_its_own_encoding():
 
 def test_a_very_long_text_is_cut():
     long, notes = to_text(b"x" * (MOST_CHARACTERS + 1), "text/plain", None, URL)
-    assert len(long) == MOST_CHARACTERS
+    assert len(cut(long, notes)) == MOST_CHARACTERS
     assert notes == [f"the text was cut off after {MOST_CHARACTERS} characters"]
+    assert cut("short", more := []) == "short" and more == []

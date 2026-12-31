@@ -3,9 +3,11 @@
 import asyncio
 import base64
 import binascii
+import copy
 
 from .errors import ToolError
 from .find import MOST_PHRASE, MOST_PHRASES, PageSearch, fold
+from .keys import Hider
 from .net import (
     ALL_SECONDS,
     MOST_PDF_BYTES,
@@ -13,10 +15,11 @@ from .net import (
     SEARCH_SECONDS,
     End,
     Fetcher,
+    check_url,
     in_words,
     is_pdf,
 )
-from .page import to_text, whole_text
+from .page import cut, to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
 
@@ -150,6 +153,22 @@ INFO = {
     ],
 }
 
+
+def _with_keys(hosts: list[str]) -> dict:
+    """What clients see if there are keys. They show the user where a call goes to, and so also
+    that a key can go with it."""
+    if not hosts:
+        return INFO
+    info = copy.deepcopy(INFO)
+    tool = next(tool for tool in info["tools"] if tool["name"] == "fetch_url")
+    tool["uses"]["sends_to"] = "any site, with your key if it has one"
+    tool["parameters"]["properties"]["url"]["description"] += (
+        ". For these sites the user has a key, which is sent by itself if the address begins "
+        f"with https: {', '.join(hosts)}"
+    )
+    return info
+
+
 _TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
 _NAMES = {"array": "list of strings"}
 
@@ -229,7 +248,8 @@ class Tools:
 
     async def info(self) -> dict:
         problem = await self._searcher.problem()
-        return INFO | {"problems": [problem] * bool(problem) + self._reader.problems()}
+        problems = [problem] * bool(problem) + self._reader.problems()
+        return _with_keys(self._fetcher.keys.hosts) | {"problems": problems}
 
     async def call(self, name: str, arguments: object, email: str | None = None) -> dict:
         tool = _tool(name)
@@ -253,7 +273,10 @@ class Tools:
         if any(len(phrase) > MOST_PHRASE for phrase in phrases):
             message = f"a phrase in find can have at most {MOST_PHRASE} characters"
             raise ToolError(400, "invalid_request", message)
-        search = PageSearch(phrases, raw) if phrases else None
+        url = check_url(url)
+        # Only this one can be sent, so only this one can come back.
+        hide = Hider(self._fetcher.keys.key_for(url))
+        search = PageSearch(phrases, raw, hide) if phrases else None
         page = await self._fetcher.fetch(url, email, search)
         if page.body is None:
             text, notes = search.in_page(page)
@@ -271,18 +294,22 @@ class Tools:
                 text, notes = await asyncio.to_thread(search.in_pdf, pages)
             else:
                 text, notes = await self._reader.read("fetch_url", "this", page.body, first_page)
+                text = hide(text)
             if raw:
                 notes.append("raw does nothing for a PDF")
         elif search:
-            text, notes = whole_text(page.body, page.content_type, page.charset, page.url, raw)
+            text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
             text, more = await asyncio.to_thread(search.in_text, text, page)
             notes = more + notes
         else:
             text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
+            text = cut(hide(text), notes)
             if page.end is End.CUT:
                 notes.insert(0, f"the page was cut off after {page.part()}")
             if page.end is End.BROKEN:
                 notes.insert(0, "the page broke off on its way, so its end is missing")
+        if page.about_key:
+            notes.append(page.about_key)
         return {"text": text, "source": page.url, "notes": notes}
 
     async def read_pdf(

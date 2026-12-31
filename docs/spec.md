@@ -13,7 +13,7 @@ A language model needs to check facts at their source. For that it must find pag
 **Decided by the owner on 31 December 2026 [O]:**
 
 - A server of its own with a REST interface, which works independently of its clients, in a repository of its own
-- Local, open and free: no key, no account, no paid service
+- Local, open and free: no key, no account, no paid service. Later on the same day: a user who has a key for a site can use it (WEB-16)
 - SearXNG does the searching. We do not build a search engine
 
 **Why not a part of the client**
@@ -33,8 +33,9 @@ A language model needs to check facts at their source. For that it must find pag
 |---|---|
 | WEB-1 | A client can search the web, fetch a page and read a PDF with nothing but HTTP and JSON |
 | WEB-2 | Only public addresses are fetched, also after a redirect and if a name changes its address. No setting and no request changes that |
-| WEB-3 | A request to a site says nothing about the client or its user, except the network address. There are no cookies and no passwords |
+| WEB-3 | A request to a site says nothing about the client or its user, except the network address, and the user's own key if there is one for exactly that site (WEB-16). There are no cookies |
 | WEB-14 | The email address of the user, if a client sends one, goes only to sites whose rules ask programs for it, and only by `https` |
+| WEB-16 | A key for a site goes only to exactly its host, only by `https`, and never after a redirect to another host. No client, result, error or log has it. Clients learn which sites have one. It is in a file that only the user can read |
 | WEB-4 | A result of a search has a title, an address and a summary. The answer says which engines failed |
 | WEB-5 | HTML becomes text with headings, lists, tables and links with whole addresses. Data in JSON-LD is kept |
 | WEB-6 | A PDF is read page by page. A page without text of its own is read by OCR, and marked, as that text can be wrong |
@@ -121,7 +122,7 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 ## 6. Fetching
 
 - `GET` only, with `http` or `https`, and certificates are checked. The address is requested exactly as given; one with a user name, password, spaces or characters outside ASCII is refused
-- Headers: `User-Agent: web-tool-service`, `Accept`, `Accept-Encoding`. No `Referer`, no cookies. If a client sends an `email` with a call, the user agent has it too, but only for sites that ask for one: a short list in the code, with those of Wikimedia and the SEC. The service never pretends to be a browser
+- Headers: `User-Agent: web-tool-service`, `Accept`, `Accept-Encoding`. No `Referer`, no cookies. If a client sends an `email` with a call, the user agent has it too, but only for sites that ask for one: a short list in the code, with those of Wikimedia and the SEC. The service never pretends to be a browser. If the user has a key for the site, its header is there too
 - 5 s to connect, 30 s in all, 5 MB after unpacking for text and 50 MB for a PDF. A PDF is known by its type or its first bytes, as some sites call it something else. The text is at most 1,000,000 characters
 - A page that was cut off says so, with its full size if the site states it (`Content-Length`). For a page packed by `gzip`, that is the packed size. One that broke off on its way says so too: with `gzip`, the end is known even if the site gave no length
 - Up to 5 redirects, each checked like the first. Not from `https` to `http`
@@ -129,6 +130,14 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 - A status other than 200 is an error that names the address as the client gave it. If that led on to another host, only the name of the host is there, as the rest is by a stranger. With 401 and 403, it says that other addresses of the site may work. With 429, it says when to try again, from `Retry-After`, or that the site does not say
 
 **Only public addresses (WEB-2).** The service stands inside the user's network, so a page or a model must not reach a router or a local server through it. The service looks up the name itself, refuses if **any** address is not public, and connects to exactly the addresses that it checked. So a name that changes in between gains nothing. Not public are this machine, private, shared, link-local, unique local, multicast, reserved and documentation addresses, and IPv6 addresses that contain such an IPv4 one. A proxy from the environment is not used, as it would look up names past the check. A firewall that keeps the service's account out of the local network is a second wall.
+
+**Keys for single sites (WEB-16).** The user writes them into `~/.config/web-tool-service/keys.toml` ([how](../README.md#keys-for-sites)), and they are read at the start. For each site: the host, the name of a header, perhaps a word before the key, and the key.
+
+- **The file** must be the user's, and closed to all others, as is the one with the secret. With any mistake the service does not start. The message names the file and the entry or line, and never what stands there, as that could be the key
+- **When it is sent:** if the host is exactly the same, by `https`, at port 443. That is checked for each request, also after a redirect. Once an address led to another host, no key is sent any more, even if that leads back: otherwise a stranger's page could make a request with the user's key that the user has not seen. A redirect whose address has the key in it is not followed
+- **Only in a header.** In an address, it would be in the logs of the site and of others, and in `source`. Headers that say who asks, what is asked for or where it goes cannot be used, among them `Cookie`, `Host` and `User-Agent`. Neither a name nor a value can have spaces inside or line ends
+- **If a site repeats the key,** `[key removed]` stands there, before anything is searched, cut or shown. That works for the key as it is, and as it is written in addresses, HTML and JSON, also if it arrives in two parts, and for a name and password without base64. **Not covered:** a site that gives it in another form, such as backwards or in parts, or a page that was cut off in the middle of it
+- **What clients see:** the description of `url` names the hosts. `sends_to` becomes `any site, with your key if it has one`, which yoke shows with each question. yoke compares it before each call, so a dialog from before the first key has to be begun anew, which is right, as the user had agreed to something else. The question cannot say whether this one address gets a key, as the interface has no place for that. The result does
 
 **Text.** Scripts and styles are left out, and columns of tables are not filled up with spaces. The client removes control and hidden characters. The encoding is the one that the header or the page names, otherwise UTF-8.
 
@@ -187,6 +196,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 
 - **Public addresses:** each range; IPv4 in IPv6; numbers written in odd ways; a name with one public and one private address; a redirect to a private one; a name that changes between two look-ups
 - **Limits:** a site that is slow, silent or endless; a small file that unpacks to a huge one; redirects in a circle
+- **Keys:** another host, port or scheme; redirects away, back and to the site; a site that repeats the key, in all forms and in two parts; mistakes in the file, and who can read it
 - **Looking for phrases:** accents in both forms, words and letters that are split between two parts of a page, long lines, a page that breaks off or is too large or slow, a small file that unpacks to a huge one
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
