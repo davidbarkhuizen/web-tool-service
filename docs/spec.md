@@ -33,7 +33,8 @@ A language model needs to check facts at their source. For that it must find pag
 |---|---|
 | WEB-1 | A client can search the web, fetch a page and read a PDF with nothing but HTTP and JSON |
 | WEB-2 | Only public addresses are fetched, also after a redirect and if a name changes its address. No setting and no request changes that |
-| WEB-3 | A request to a site says nothing about the client or its user, except the network address and, if the user has set one, a contact. There are no cookies and no passwords |
+| WEB-3 | A request to a site says nothing about the client or its user, except the network address. There are no cookies and no passwords |
+| WEB-14 | The email address of the user, if a client sends one, goes only to sites whose rules ask programs for it, and only by `https` |
 | WEB-4 | A result of a search has a title, an address and a summary. The answer says which engines failed |
 | WEB-5 | HTML becomes text with headings, lists, tables and links with whole addresses. Data in JSON-LD is kept |
 | WEB-6 | A PDF is read page by page. A page without text of its own is read by OCR, and marked, as that text can be wrong |
@@ -114,7 +115,7 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 ## 6. Fetching
 
 - `GET` only, with `http` or `https`, and certificates are checked. The address is requested exactly as given; one with a user name, password, spaces or characters outside ASCII is refused
-- Headers: `User-Agent: web-tool-service`, `Accept`, `Accept-Encoding`. No `Referer`, no cookies. With `--contact`, the user agent also has what the user gives there: some sites ask for it. The service never pretends to be a browser
+- Headers: `User-Agent: web-tool-service`, `Accept`, `Accept-Encoding`. No `Referer`, no cookies. If a client sends an `email` with a call, the user agent has it too, but only for sites that ask for one: a short list in the code, with those of Wikimedia and the SEC. The service never pretends to be a browser
 - 5 s to connect, 30 s in all, 5 MB after unpacking for text and 50 MB for a PDF. The text is at most 1,000,000 characters
 - Up to 5 redirects, each checked like the first. Not from `https` to `http`
 - Never repeated by itself. At most 4 at a time
@@ -123,7 +124,7 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 
 **Text.** Scripts and styles are left out, and columns of tables are not filled up with spaces. The client removes control and hidden characters. The encoding is the one that the header or the page names, otherwise UTF-8.
 
-**A trial** on 31 December 2026 [T], with 17 addresses at once: 14 had an answer that could be used or a right error, after 0.5 to 6.4 s. The register of Companies House worked. **Two sites refused with status 403:** Wikipedia, whose robot policy asks for a contact, and Sunbiz. A page made by scripts gave almost no text, and said so.
+**A trial** on 31 December 2026 [T], with 17 addresses at once: 14 had an answer that could be used or a right error, after 0.5 to 6.4 s. The register of Companies House worked. **Two sites refused with status 403:** Wikipedia, whose robot policy asks for a contact, and Sunbiz. Whether an email address is enough for Wikipedia was not tried. A page made by scripts gave almost no text, and said so.
 
 **Pages made by scripts** need a browser. That is for a second version: a browser loads much more than one address, so all its traffic has to pass the check for public addresses too.
 

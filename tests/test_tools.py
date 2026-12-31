@@ -29,7 +29,7 @@ def test_the_work_stops_if_nobody_waits(leaves):
         stopped = asyncio.Event()
 
         class Slow(Tools):
-            async def call(self, name, arguments):
+            async def call(self, name, arguments, email):
                 try:
                     await asyncio.sleep(0.2)
                     return {"text": "done"}

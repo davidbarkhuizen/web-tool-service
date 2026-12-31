@@ -7,8 +7,9 @@ import time
 
 import pytest
 
+from web_tool_service import net
 from web_tool_service.errors import ToolError
-from web_tool_service.net import MOST_BYTES, Fetcher, check_url, is_public
+from web_tool_service.net import MOST_BYTES, Fetcher, asks_for_email, check_url, is_public
 
 
 class Site:
@@ -201,14 +202,39 @@ def test_the_request_says_nothing_about_the_user(monkeypatch):
         assert b"User-Agent: web-tool-service\r\n" in request
 
 
-def test_a_contact_is_told_only_if_the_user_gives_one():
-    async def run():
-        async with Site({"/": answer()}) as site:
-            fetcher = Fetcher(names(a_test="127.0.0.1"), here, contact="mail@a.test")
-            await fetcher.fetch(f"http://a.test:{site.port}/")
-            return site.requests[0]
+def test_who_gets_the_email():
+    for url in ["https://wikipedia.org/", "https://en.Wikipedia.org./x", "https://www.sec.gov/"]:
+        assert asks_for_email(url)
+    for url in [
+        "http://en.wikipedia.org/",
+        "https://wikipedia.org.evil.test/",
+        "https://evilwikipedia.org/",
+        "https://evil.test/wikipedia.org",
+        "https://example.com/",
+    ]:
+        assert not asks_for_email(url)
 
-    assert b"\r\nUser-Agent: web-tool-service (mail@a.test)\r\n" in asyncio.run(run())
+
+def test_the_email_goes_only_to_sites_that_ask_for_it(monkeypatch):
+    # Here, a.test asks for it, and leads on to b.test, which does not.
+    monkeypatch.setattr(net, "asks_for_email", lambda url: "//a.test" in url)
+
+    async def run():
+        async with Site({"/b": answer(), "/403": answer(b"", "403 Forbidden")}) as site:
+            site.answers["/a"] = answer(b"", "302", Location=f"http://b.test:{site.port}/b")
+            fetcher = Fetcher(names(a_test="127.0.0.1", b_test="127.0.0.1"), here)
+            await fetcher.fetch(f"http://a.test:{site.port}/a", "me@c.test")
+            agents = [r.partition(b"User-Agent: ")[2].partition(b"\r")[0] for r in site.requests]
+            details = []
+            for email in (None, "me@c.test"):
+                with pytest.raises(ToolError) as error:
+                    await fetcher.fetch(f"http://a.test:{site.port}/403", email)
+                details.append(error.value.detail)
+            return agents, details
+
+    agents, details = asyncio.run(run())
+    assert agents == [b"web-tool-service (me@c.test)", b"web-tool-service"]
+    assert details == ["it asks programs for an email address, and none is set", None]
 
 
 def test_redirects_are_checked():

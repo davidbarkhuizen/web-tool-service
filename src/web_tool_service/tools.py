@@ -70,14 +70,14 @@ class Tools:
         self._fetcher = fetcher or Fetcher()
         self._run = {"fetch_url": self.fetch_url}
 
-    async def call(self, name: str, arguments: object) -> dict:
+    async def call(self, name: str, arguments: object, email: str | None = None) -> dict:
         tool = next((tool for tool in INFO["tools"] if tool["name"] == name), None)
         if tool is None:
             raise ToolError(404, "no_such_tool", "there is no such tool")
-        return await self._run[name](**check(tool, arguments))
+        return await self._run[name](email, **check(tool, arguments))
 
-    async def fetch_url(self, url: str) -> dict:
-        page = await self._fetcher.fetch(url)
+    async def fetch_url(self, email: str | None, url: str) -> dict:
+        page = await self._fetcher.fetch(url, email)
         text, notes = to_text(page.body, page.content_type, page.charset, page.url)
         if page.cut:
             notes.insert(0, f"the page was cut off after {MOST_BYTES // 1_000_000} MB")

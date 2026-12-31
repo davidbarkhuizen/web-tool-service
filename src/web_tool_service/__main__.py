@@ -5,7 +5,6 @@ import contextlib
 import json
 import logging
 import os
-import re
 import secrets
 import signal
 import socket
@@ -15,7 +14,6 @@ from pathlib import Path
 
 import uvicorn
 
-from .net import Fetcher
 from .server import make_app
 from .tools import INFO, VERSION, Tools
 
@@ -67,24 +65,11 @@ def announced(path: Path, port: int, secret: str):
                 target.unlink()
 
 
-def contact(text: str) -> str:
-    if not re.fullmatch(r"[ -'*-~]{1,200}", text):
-        raise argparse.ArgumentTypeError("1 to 200 plain characters, without ( and )")
-    return text
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(prog="web-tool-service", description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help=f"on 127.0.0.1. Default: {PORT}")
     parser.add_argument("--version", action="version", version=VERSION)
-    parser.add_argument(
-        "--contact",
-        type=contact,
-        help="told to every site, such as an address for mail. Some sites, such as Wikipedia, "
-        "ask for one. Default: none",
-    )
-    given = parser.parse_args()
-    port = given.port
+    port = parser.parse_args().port
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # uvicorn ends by sending itself the signal again. Without this, that would leave the file.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -99,7 +84,7 @@ def main() -> None:
         listener.listen(128)
         secret = secrets.token_hex(32)
         config = uvicorn.Config(
-            make_app(secret, port, Tools(Fetcher(contact=given.contact))),
+            make_app(secret, port, Tools()),
             log_level="warning",
             access_log=False,
             server_header=False,

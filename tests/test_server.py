@@ -113,6 +113,13 @@ def test_wrong_requests_are_explained(running):
         (running.ask("POST", path, raw=b"{no"), 400, "invalid_request"),
         (running.ask("POST", path, raw=b"[" * 100_000), 400, "invalid_request"),
         (running.ask("POST", path, {"arguments": {}, "more": 1}), 400, "invalid_request"),
+        (
+            running.ask("POST", path, {"arguments": {}, "email": "a@b\r\nX: y"}),
+            400,
+            "invalid_request",
+        ),
+        (running.ask("POST", path, {"arguments": {}, "email": "a@b.c)"}), 400, "invalid_request"),
+        (running.ask("POST", path, {"arguments": {}, "email": 1}), 400, "invalid_request"),
         (running.ask("POST", path, raw=b"x" * 1_000_001), 413, "too_large"),
         (running.call({}, "nothing"), 404, "no_such_tool"),
         (running.ask("GET", "/nothing"), 404, "not_found"),

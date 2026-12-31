@@ -24,10 +24,7 @@ web-tool-service
 
 It listens on `127.0.0.1`, port 7392. `Ctrl+C` stops it.
 
-| Option | |
-|---|---|
-| `--port` | Another port |
-| `--contact` | Told to every site that is fetched, such as an address for mail. Some sites, such as Wikipedia, refuse programs that give none. **It says who you are,** so there is none by default |
+`--port` chooses another port.
 
 **To start it with your login,** copy [the unit](systemd/web-tool-service.service) to `~/.config/systemd/user/`, and then:
 
@@ -51,6 +48,8 @@ curl -H "Authorization: Bearer $(jq -r .secret $server)" \
 ```
 
 `GET /v1/info` says which tools there are.
+
+**`"email"`, beside `"arguments"`, is optional.** The rules of some sites ask programs to say whom to write to, and Wikipedia refuses those that do not. The address goes only to [these sites](src/web_tool_service/net.py), Wikimedia's and that of the SEC, and only by `https`.
 
 **What to expect**
 

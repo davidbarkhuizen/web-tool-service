@@ -21,6 +21,22 @@ CONNECT_SECONDS = 5
 ALL_SECONDS = 30
 MOST_BYTES = 5_000_000
 REDIRECTS = 5
+
+# Sites whose rules ask programs to say whom to write to. Only they get the user's address.
+ASK_FOR_EMAIL = (
+    "mediawiki.org",
+    "wikibooks.org",
+    "wikidata.org",
+    "wikimedia.org",
+    "wikinews.org",
+    "wikipedia.org",
+    "wikiquote.org",
+    "wikisource.org",
+    "wikiversity.org",
+    "wikivoyage.org",
+    "wiktionary.org",
+    "sec.gov",
+)
 LONGEST_URL = 1_000
 
 # How many addresses of a name are tried.
@@ -147,8 +163,16 @@ def check_url(url: str) -> str:
     return url
 
 
+def asks_for_email(url: str) -> bool:
+    """Not without encryption, as others could read it on the way."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".")
+    asks = any(host == site or host.endswith("." + site) for site in ASK_FOR_EMAIL)
+    return asks and parts.scheme.lower() == "https"
+
+
 class Fetcher:
-    """All but `contact` is only changed by tests. There is no setting for it."""
+    """What it is made with is only changed by tests. There is no setting for it."""
 
     def __init__(
         self,
@@ -156,29 +180,27 @@ class Fetcher:
         allow: Callable[[Address], bool] = is_public,
         ssl_context: ssl.SSLContext | None = None,
         seconds: float = ALL_SECONDS,
-        contact: str | None = None,
     ):
-        self._agent = "web-tool-service" + (f" ({contact})" if contact else "")
         self._resolve = resolve
         self._allow = allow
         self._ssl = ssl_context or ssl.create_default_context()
         self._seconds = seconds
         self._few = asyncio.Semaphore(4)
 
-    async def fetch(self, url: str) -> Page:
+    async def fetch(self, url: str, email: str | None = None) -> Page:
         url = check_url(url)
         try:
             async with asyncio.timeout(self._seconds), self._few:
-                return await self._follow(url)
+                return await self._follow(url, email)
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
 
-    async def _follow(self, url: str) -> Page:
+    async def _follow(self, url: str, email: str | None) -> Page:
         leads_on = "the page leads on to an address that is not followed"
         for _ in range(REDIRECTS + 1):
             host = urlsplit(url).hostname or ""
             try:
-                page, to = await self._get(url)
+                page, to = await self._get(url, email)
             except _NotPublic as error:
                 message = "this address cannot be fetched"
                 raise ToolError(422, "not_public", message, str(error)) from None
@@ -205,14 +227,15 @@ class Fetcher:
             url = following
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
 
-    async def _get(self, url: str) -> tuple[Page | None, str]:
+    async def _get(self, url: str, email: str | None) -> tuple[Page | None, str]:
         """A page, or where it leads."""
         parts = urlsplit(url)
         default = {"http": 80, "https": 443}[parts.scheme]
         host = parts.netloc.lower().removesuffix(f":{default}")
+        asks = asks_for_email(url)
         headers = {
             "Host": host,
-            "User-Agent": self._agent,
+            "User-Agent": "web-tool-service" + (f" ({email})" if asks and email else ""),
             "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.5",
             "Accept-Encoding": "gzip",
             "Connection": "close",
@@ -237,7 +260,10 @@ class Fetcher:
                 message = f"{name} answered with status {answer.status}"
                 if answer.status in (401, 403, 429):
                     message += ". Do not try again"
-                raise ToolError(502, "site_failed", message)
+                detail = None
+                if asks and not email:
+                    detail = "it asks programs for an email address, and none is set"
+                raise ToolError(502, "site_failed", message, detail)
             encoding = found.get("content-encoding", "identity").strip().lower()
             if encoding not in ("identity", "gzip", "x-gzip", ""):
                 raise ToolError(502, "site_failed", f"{parts.hostname} sent a page in an odd form")

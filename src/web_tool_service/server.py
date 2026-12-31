@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import time
 
 from starlette.applications import Starlette
@@ -15,6 +16,8 @@ from .errors import ToolError
 from .tools import INFO, Tools
 
 MOST_REQUEST = 1_000_000
+
+EMAIL = r"(?=.{3,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+"
 
 log = logging.getLogger("web_tool_service")
 
@@ -62,9 +65,13 @@ async def _body(request: Request) -> dict:
         value = json.loads(body)
     except (ValueError, RecursionError):
         value = None
-    if not isinstance(value, dict) or set(value) != {"arguments"}:
-        message = "the body must be a JSON object with arguments, and nothing else"
+    if not isinstance(value, dict) or not {"arguments"} <= set(value) <= {"arguments", "email"}:
+        message = "the body must be a JSON object with arguments, and perhaps email"
         raise ToolError(400, "invalid_request", message)
+    email = value.get("email")
+    # It becomes part of a header.
+    if email is not None and not (isinstance(email, str) and re.fullmatch(EMAIL, email)):
+        raise ToolError(400, "invalid_request", "email must be an address for mail")
     return value
 
 
@@ -96,7 +103,9 @@ def make_app(secret: str, port: int, tools: Tools) -> Access:
         begin = time.monotonic()
         try:
             body = await _body(request)
-            result = await _unless_gone(request, tools.call(name, body["arguments"]))
+            result = await _unless_gone(
+                request, tools.call(name, body["arguments"], body.get("email"))
+            )
             answer, code = JSONResponse(result), "ok"
         except ToolError as error:
             answer, code = _answer(error), error.code
