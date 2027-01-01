@@ -135,10 +135,19 @@ def test_the_end_leaves_nothing(tmp_path):
     server = Running(tmp_path)
     server.call({"url": "http://127.0.0.1/hidden-words"})
     server.call({}, "strange-words")
+    for path, code in [
+        ("hidden-folder/hidden-file.pdf", "bad_pdf"),
+        ("hidden-folder/hidden-file\ud800", "bad_pdf"),
+        ("hidden-folder/", "invalid_request"),
+    ]:
+        answer = server.call({"path": {"path": path, "base64": "aGk="}}, "read_pdf")[1]
+        assert answer["error"]["code"] == code
+        assert "hidden-folder" not in answer["error"]["message"]
     log = server.end()
-    assert "fetch_url: not_public" in log
-    # Neither addresses nor names by a stranger, nor the secret.
-    for word in ("hidden-words", "strange-words", server.known["secret"]):
+    assert "fetch_url: not_public" in log and "read_pdf: bad_pdf" in log
+    # Neither addresses, paths nor names by a stranger, nor the secret.
+    hidden = ("hidden-words", "strange-words", "hidden-folder", "hidden-file")
+    for word in (*hidden, server.known["secret"]):
         assert word not in log
     assert list(server.folder.iterdir()) == []
 
