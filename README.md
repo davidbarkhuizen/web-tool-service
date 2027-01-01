@@ -84,7 +84,7 @@ systemctl --user restart web-tool-service
 
 If the limit is reached, `systemd` stops the whole service and starts it again after 5 seconds. Calls that run then fail.
 
-**On another machine** than yoke: install and start it there in the same way, with `enable-linger`, and [connect the two by SSH](https://github.com/davidbarkhuizen/yoke#tool-servers-on-another-machine). It needs no options for that, and still listens only on `127.0.0.1`. [Keys for sites](#keys-for-sites) belong on the machine where the service runs.
+**On another machine** than yoke: install and start it there in the same way, with `enable-linger`, and [connect the two by SSH](https://github.com/davidbarkhuizen/yoke/blob/main/docs/install/tool-servers-on-another-machine.md). It needs no options for that, and still listens only on `127.0.0.1`. [Keys for sites](#keys-for-sites) belong on the machine where the service runs.
 
 **Or by hand,** in a terminal, until you press `Ctrl+C`:
 
@@ -154,7 +154,7 @@ web = "offer"
 pdf = "offer"
 ```
 
-They count for new dialogs. The service has to run on the same machine as yoke, or be [connected to it](https://github.com/davidbarkhuizen/yoke#tool-servers-on-another-machine). If you use yoke itself over SSH, its machine is the other one.
+They count for new dialogs. The service has to run on the same machine as yoke, or be [connected to it](https://github.com/davidbarkhuizen/yoke/blob/main/docs/install/tool-servers-on-another-machine.md). If you use yoke itself over SSH, its machine is the other one.
 
 **In another program,** such as `curl`, here with `jq`: the address and a secret, new at each start, are in `$XDG_RUNTIME_DIR/tool-servers/web-tool-service.json`, which only you can read.
 
