@@ -162,6 +162,25 @@ def test_a_key_that_comes_back_is_removed(trial):
         assert "with " + HIDDEN in trial.fetch(page, **more)[0]["text"]
 
 
+def test_a_file_that_is_kept_needs_no_key(trial):
+    body = pdf(b"The first page of it", f"A long line with {KEY}".encode())
+
+    async def run():
+        async with Site({"/": answer(body)}, trial.tls) as site:
+            trial.monkeypatch.setattr(module, "PORTS", (None, 443, site.port))
+            tools = Tools(
+                Fetcher(names(api_test="127.0.0.1"), here, trial.trusting, keys=trial.keys)
+            )
+            call = {"url": f"https://api.test:{site.port}/"}
+            first = await tools.call("fetch_url", call)
+            return first, await tools.call("fetch_url", call | {"first_page": 2}), site.requests
+
+    first, second, requests = asyncio.run(run())
+    assert first["notes"] == ["the key for this site was sent"]
+    assert len(requests) == 1 and "key" not in str(second["notes"])
+    assert "with " + HIDDEN in second["text"] and KEY not in str(second)
+
+
 def test_a_key_that_is_split_is_removed(tmp_path):
     key = read_keys(write(tmp_path)).key_for("https://api.test/")
     text = f"a {KEY} b {KEY}{KEY} c"

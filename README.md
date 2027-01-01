@@ -184,6 +184,7 @@ line 50112: 50112;MUÑOZ, José;2024
 **What to expect**
 
 - A search takes about a second. A page takes 1 to 4, and at most 30
+- A PDF from the web stays in memory for 10 minutes after its last use, so that reading on in it does not fetch it again. The result says so. Pages, searches and your own files are not kept
 - OCR takes 2 to 4 seconds for a page, and at most 5 pages are read at once. It can be wrong about names and numbers, and handwriting is mostly lost
 - Scripts of a page are not run, so a page made by them has little text. The result says so
 - `read_html` gives the text of an HTML file in the workspace, as `fetch_url` does for a page, from its first 5 MB. Links that do not have a whole address stay as they are

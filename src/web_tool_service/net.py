@@ -187,6 +187,8 @@ class Page:
     packed: bool = False
     # Whether a key was sent, or why not, if there is one for the site.
     about_key: str | None = None
+    # Whether the site lets it be used for another call.
+    keep: bool = True
 
     def part(self, why: str = "") -> str:
         """How much of it was read."""
@@ -395,7 +397,8 @@ class Fetcher:
                 end = End.OPEN
         size = int(length) if sized else None
         about_key = self._about_key(url, call)
-        return Page(url, kind, charset, body, read, end, size, packed, about_key), ""
+        keep = not _no_store(answer.headers)
+        return Page(url, kind, charset, body, read, end, size, packed, about_key, keep), ""
 
     def _about_key(self, url: str, call: _Call) -> str | None:
         if call.key:
@@ -480,6 +483,12 @@ def wait_in_words(retry_after: str, now: datetime) -> str | None:
         if seconds > size * 1.5:
             return f"{math.ceil(seconds / size)} {name}" if seconds <= 366 * 86_400 else None
     return f"{seconds} seconds" if seconds > 5 else "a few seconds"
+
+
+def _no_store(headers) -> bool:
+    """The header can be there more than once, each time with several values."""
+    values = [value for name, value in headers if name.lower() == b"cache-control"]
+    return b"no-store" in [one.strip().lower() for one in b",".join(values).split(b",")]
 
 
 def is_pdf(kind: str, body: bytes | bytearray) -> bool:

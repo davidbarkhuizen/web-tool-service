@@ -7,6 +7,7 @@ import copy
 
 from .errors import ToolError
 from .find import MOST_PHRASE, MOST_PHRASES, PageSearch, fold
+from .kept import Kept, note
 from .keys import Hider
 from .net import (
     ALL_SECONDS,
@@ -260,10 +261,12 @@ class Tools:
         fetcher: Fetcher | None = None,
         searcher: Searcher | None = None,
         reader: Reader | None = None,
+        kept: Kept | None = None,
     ):
         self._fetcher = fetcher or Fetcher()
         self._searcher = searcher or Searcher()
         self._reader = reader or Reader()
+        self._kept = Kept() if kept is None else kept
         self._run = {
             "fetch_url": self.fetch_url,
             "read_pdf": self.read_pdf,
@@ -302,7 +305,11 @@ class Tools:
         # Only this one can be sent, so only this one can come back.
         hide = Hider(self._fetcher.keys.key_for(url))
         search = PageSearch(phrases, raw, hide) if phrases else None
-        page = await self._fetcher.fetch(url, email, search)
+        # Only to read on. Whoever begins at the start wants the file as it is now.
+        kept = self._kept.get((url, email)) if first_page > 1 else None
+        page = kept[0] if kept else await self._fetcher.fetch(url, email, search)
+        if not kept and not (page.keep and is_pdf(page.content_type, page.body or b"")):
+            self._kept.drop((url, email))
         if page.body is None:
             text, notes = search.in_page(page)
         elif is_pdf(page.content_type, page.body):
@@ -322,6 +329,12 @@ class Tools:
                 text = hide(text)
             if raw:
                 notes.append("raw does nothing for a PDF")
+            if kept:
+                # Nothing was sent now, so neither was a key.
+                notes.append(note(kept[1]))
+                return {"text": text, "source": page.url, "notes": notes}
+            if page.keep:
+                self._kept.put((url, email), page)
         elif search:
             text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
             text, more = await asyncio.to_thread(search.in_text, text, page)

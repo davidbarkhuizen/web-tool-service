@@ -46,6 +46,7 @@ A language model needs to check facts at their source. For that it must find pag
 | WEB-9 | Each error has a code that a client can act on |
 | WEB-10 | If SearXNG or a program is missing, the answer names it, and the rest goes on working |
 | WEB-11 | Neither searches, addresses, pages nor files are logged or kept on disk |
+| WEB-18 | Reading on in a PDF from the web does not fetch it again, if it was used less than 10 minutes ago. The result says so, and how old the file is. A call from the first page always fetches |
 | WEB-12 | Only a client with the secret can use the service, and no web page can |
 | WEB-13 | The service can run on another machine than its clients. Then all between them goes through SSH with certificates |
 
@@ -58,7 +59,7 @@ A language model needs to check facts at their source. For that it must find pag
                                   └──► sandbox: pdftotext, pdftoppm, tesseract
 ```
 
-**The service keeps nothing between requests.** A client that shows a long page in parts keeps the text itself. So there is nothing to clean up, and a repeated request is harmless.
+**The service keeps nothing between requests, except PDF files from the web,** in memory, for 10 minutes after their last use, so that reading on does not fetch them again ([how](#reading-on-in-a-pdf-from-the-web)). A client that shows a long page in parts keeps the text itself. A repeated request is harmless.
 
 **Python** is recommended, as in `yoke-query-proxy`: the same way to install and run it, good libraries for HTML and the browser that may come later. The time is spent waiting for sites and OCR, not in the service.
 
@@ -180,8 +181,19 @@ Poppler worked in that sandbox [T]: 33 to 73 ms for the text of a file, and abou
 - A page that is too large for 300 points per inch gets a smaller picture
 - After 5 pages by OCR, or 1,000,000 characters, the result ends with a whole page and says where to go on
 - Without Tesseract, or if it fails, the other pages are still read, and the page says why it was not
-- `fetch_url` reads a PDF in the same way, with `first_page` to go on. A call reads the file anew, as the service keeps nothing
+- `fetch_url` reads a PDF in the same way, with `first_page` to go on. Reading on uses the file that was fetched before, if it is still kept
 - A program that writes more than it may is ended. What it wrote has to be taken from the pipe then, or Python waits for its end forever
+
+### Reading on in a PDF from the web
+
+A long PDF takes several calls. Without WEB-18, each would fetch the whole file again: 6.1 MB took 4 to 18 s in a trial [T]. All parts also come from the same file then, if the site changes it in between.
+
+- **Used** only by a call with `first_page` above 1, for exactly the same address, without what follows `#`, and the same email address or none. All else fetches. So there is no question whether an old file may stand for a new one
+- **Kept** once a part of it could be read, in place of an older one. If the address gives something else than a PDF, or the site forbids it with `Cache-Control: no-store`, the older one is forgotten too. If fetching fails, it stays
+- **Forgotten** 10 minutes after the last use, or if all files together have more than 100 MB. Then the one goes first that was not used for the longest time. There is no option for that
+- **The result says** how long ago the file was fetched, and how to fetch it anew. It does not say that a key was sent, as nothing was sent. A key that stands in the file is removed as always
+- **Not kept:** pages, searches, failures, text, and files of the client. Nothing is written to disk by the service, but the system can move its memory to swap
+- **Several clients** have the same secret, and so are the same user. One can read on in a file that another has fetched, and learns from the note that somebody did
 
 ## 8. Where it runs, and who may use it
 
@@ -206,6 +218,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **HTML files:** links, encodings, too large, and what is none
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
+- **Reading on:** how often a site is asked; the time and the size; `no-store`; an address that changes to a page or fails; email addresses; redirects; a call that is stopped
 - **Search:** some engines failed, with and without results from the others, all failed, no SearXNG
 - **Access:** no secret, a wrong one, an `Origin`, a foreign `Host`
 - **By hand:** the trial of section 5 again before each release, as engines change
