@@ -71,7 +71,20 @@ systemctl --user daemon-reload
 systemctl --user enable --now web-tool-service
 ```
 
-The unit expects the program in `~/.local/bin`, where `uv` puts it. It also starts SearXNG, if that has its unit. Both end when you log out.
+The unit expects the program in `~/.local/bin`, where `uv` puts it. It also starts SearXNG, if that has its unit. Both end when you log out, unless you run `sudo loginctl enable-linger $USER` once.
+
+**Memory:** the unit allows 3 GB, for two programs that read PDF files at once, with up to 1 GB each. That is rarely needed: two A4 scans at once took 180 MB, and two with nearly the largest pictures 557 MB. On a computer with little memory, allow less:
+
+```
+mkdir -p ~/.config/systemd/user/web-tool-service.service.d
+printf '[Service]\nMemoryMax=2G\n' > ~/.config/systemd/user/web-tool-service.service.d/memory.conf
+systemctl --user daemon-reload
+systemctl --user restart web-tool-service
+```
+
+If the limit is reached, `systemd` stops the whole service and starts it again after 5 seconds. Calls that run then fail.
+
+**On another machine** than yoke: install and start it there in the same way, with `enable-linger`, and [connect the two by SSH](https://github.com/davidbarkhuizen/yoke#tool-servers-on-another-machine). It needs no options for that, and still listens only on `127.0.0.1`. [Keys for sites](#keys-for-sites) belong on the machine where the service runs.
 
 **Or by hand,** in a terminal, until you press `Ctrl+C`:
 
@@ -141,7 +154,7 @@ web = "offer"
 pdf = "offer"
 ```
 
-They count for new dialogs. The service has to run on the same machine as yoke: if you use yoke over SSH, that is the other one.
+They count for new dialogs. The service has to run on the same machine as yoke, or be [connected to it](https://github.com/davidbarkhuizen/yoke#tool-servers-on-another-machine). If you use yoke itself over SSH, its machine is the other one.
 
 **In another program,** such as `curl`, here with `jq`: the address and a secret, new at each start, are in `$XDG_RUNTIME_DIR/tool-servers/web-tool-service.json`, which only you can read.
 
@@ -218,7 +231,7 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 | `cannot use port 7392` | It runs already, or another program has the port. See `--port` |
 | `… is not installed` | Install [the programs for PDF files](#pdf-files), and start the service again |
 | `… cannot be reached (no such host)` | The address is wrong, or your connection was gone |
-| `web: no server` in yoke | The service does not run |
+| `web: no server` in yoke | The service does not run. If it is on another machine, the connection may be gone: `journalctl --user -u 'tool-servers-from@*'` |
 
 ### Update
 

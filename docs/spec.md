@@ -48,7 +48,7 @@ A language model needs to check facts at their source. For that it must find pag
 | WEB-11 | Neither searches, addresses, pages nor files are logged or kept on disk |
 | WEB-18 | Reading on in a PDF from the web does not fetch it again, if it was used less than 10 minutes ago. The result says so, and how old the file is. A call from the first page always fetches |
 | WEB-12 | Only a client with the secret can use the service, and no web page can |
-| WEB-13 | The service can run on another machine than its clients. Then all between them goes through SSH with certificates |
+| WEB-13 | The service can run on another machine than its clients. Then all between them goes through SSH |
 
 ## 3. The parts
 
@@ -197,7 +197,7 @@ A long PDF takes several calls. Without WEB-18, each would fetch the whole file 
 
 ## 8. Where it runs, and who may use it
 
-As for [every tool server](https://github.com/davidbarkhuizen/yoke/blob/main/docs/spec-tool-servers.md): only on `127.0.0.1`, port 7392 unless set otherwise, with a new secret at each start. From another machine, only by SSH with certificates, as in [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#9-where-it-runs-and-who-may-use-it).
+As for [every tool server](https://github.com/davidbarkhuizen/yoke/blob/main/docs/spec-tool-servers.md): only on `127.0.0.1`, port 7392 unless set otherwise, with a new secret at each start. From another machine, only by SSH. An ordinary key is enough, as [yoke's program for it](https://github.com/davidbarkhuizen/yoke#tool-servers-on-another-machine) logs in as the user who runs the service. It passes on the port and copies the file by which clients find the service, so the service knows nothing of it. Tried on 1 January 2027 [T]: a search, a page, and a PDF file of the client. Certificates, as [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#9-where-it-runs-and-who-may-use-it) has them, are for a machine on which nobody should have an account.
 
 They must not share an account or a machine without thought: that one lets nothing out to the network, and this one has to.
 
