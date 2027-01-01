@@ -224,7 +224,9 @@ def check(tool: dict, arguments: object) -> dict:
         if name in tool["uses"].get("files", []):
             checked[name] = _file(value)
             if checked[name] is None:
-                raise wrong(f"{name} must be an object with name and base64")
+                raise wrong(f"{name} must be an object with path and base64")
+            if checked[name][0] in ("", ".", ".."):
+                raise wrong(f"{name} must end with the name of a file")
             continue
         kind = known[name]["type"]
         # In Python, true is a number.
@@ -245,14 +247,18 @@ def check(tool: dict, arguments: object) -> dict:
 
 
 def _file(value: object) -> tuple[str, bytes] | None:
-    if not isinstance(value, dict) or set(value) != {"name", "base64"}:
+    """The name is only for messages: nothing is opened by it. The folders are forgotten here."""
+    if not isinstance(value, dict) or set(value) != {"path", "base64"}:
         return None
     if not all(isinstance(part, str) for part in value.values()):
         return None
     try:
-        return value["name"][:200], base64.b64decode(value["base64"], validate=True)
+        body = base64.b64decode(value["base64"], validate=True)
     except (binascii.Error, ValueError):
         return None
+    name = value["path"].rpartition("/")[2][:200]
+    # Half a surrogate pair could not even be sent back.
+    return "".join(c if c.isprintable() else "?" for c in name), body
 
 
 class Tools:

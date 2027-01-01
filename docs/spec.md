@@ -74,6 +74,14 @@ It is that of [tool servers](https://github.com/davidbarkhuizen/yoke/blob/main/d
 | `read_pdf` | `pdf` | `path`, a file; `first_page`, `page_count`, `ocr` | Gets a file, returns private text |
 | `read_html` | `pdf` | `path`, a file | Gets a file, returns private text |
 
+A file comes with its path in the client's workspace:
+
+```json
+{"arguments": {"path": {"path": "papers/filing.pdf", "base64": "JVBERi0x…"}, "first_page": 1}}
+```
+
+The service keeps only the last part, here `filing.pdf`, and only for its messages. It opens nothing by that name, and neither keeps nor logs the folders. Of a long name, the first 200 characters count, and `?` stands for each character that cannot be shown. A path without a name at its end, such as `papers/`, is an `invalid_request`.
+
 A result of `fetch_url`:
 
 ```json
@@ -217,6 +225,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Looking for phrases:** accents in both forms, words and letters that are split between two parts of a page, long lines, a page that breaks off or is too large or slow, a small file that unpacks to a huge one
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **HTML files:** links, encodings, too large, and what is none
+- **Paths of files:** only the name is in messages, and nothing of them in the log; odd ones, and wrong forms
 - **PDF:** with text, scanned, both, with a password, cut off; a program that never ends; no sandbox
 - **Reading on:** how often a site is asked; the time and the size; `no-store`; an address that changes to a page or fails; email addresses; redirects; a call that is stopped
 - **Search:** some engines failed, with and without results from the others, all failed, no SearXNG
