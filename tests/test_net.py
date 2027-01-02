@@ -421,8 +421,9 @@ def test_a_refusal_names_the_address():
         "/410": "START/410 answered with status 410" + archive,
         "/500": "START/500 answered with status 500",
         "/429": "START/429 answered with status 429: too many requests. It does not say when to "
-        "try again. Wait some minutes",
-        "/soon": "START/soon answered with status 429: too many requests. Try again in 2 minutes",
+        "try again. Fetch other things first, and then this alone",
+        "/soon": "START/soon answered with status 429: too many requests. Try again in 2 minutes. "
+        "Fetch other things first, and then this alone",
         "/busy": "START/busy answered with status 503. Try again in 2 hours",
         # The rest of that address is by a stranger.
         "/moved": "START/moved leads on to b.test, which answered with status 403"
@@ -437,7 +438,10 @@ def test_the_archive_does_not_lead_to_itself():
             fetcher = Fetcher(names(**{host.replace(".", "_"): "127.0.0.1"}), here)
             with pytest.raises(ToolError) as error:
                 await fetcher.fetch(f"http://{host}:{site.port}/")
-            return ARCHIVE in error.value.message
+            message = error.value.message
+            # It says what that means instead.
+            assert ("the archive probably has no copy" in message) is (ARCHIVE not in message)
+            return ARCHIVE in message
 
     for host, hint in [
         ("web.archive.org", False),
@@ -445,6 +449,105 @@ def test_the_archive_does_not_lead_to_itself():
         ("notarchive.org", True),
     ]:
         assert asyncio.run(run(host)) is hint
+
+
+def patience(monkeypatch, *answers, **more) -> tuple[str, int, list[float]]:
+    """What one call gets if the site gives these answers in turn, how often it was asked, and
+    how long was waited."""
+    waited = []
+    sleep = asyncio.sleep
+
+    async def note(seconds, *rest):
+        waited.append(seconds)
+        await sleep(0)
+
+    async def run():
+        left = list(answers)
+
+        async def one(writer):
+            writer.write(left.pop(0))
+            await writer.drain()
+
+        async with Site({"/": one}) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here, **more)
+            monkeypatch.setattr(net.asyncio, "sleep", note)
+            try:
+                page = await fetcher.fetch(f"http://a.test:{site.port}/")
+                return page.body.decode(), len(site.requests)
+            except ToolError as error:
+                return error.message, len(site.requests)
+            finally:
+                monkeypatch.setattr(net.asyncio, "sleep", sleep)
+
+    said, asked = asyncio.run(run())
+    return said, asked, [seconds for seconds in waited if seconds > 0]
+
+
+def busy(**headers):
+    return answer(b"", "429 Too Many Requests", **headers)
+
+
+def test_a_busy_site_is_asked_once_more_if_the_wait_is_short(monkeypatch):
+    def tried(*answers):
+        return patience(monkeypatch, *answers)
+
+    assert tried(busy(Retry_After="3"), answer()) == ("hello", 2, [3])
+    assert tried(busy(Retry_After="0"), answer()) == ("hello", 2, [1])
+    # Only once.
+    said, asked, waited = tried(busy(Retry_After="3"), busy(Retry_After="3"), answer())
+    assert (asked, waited) == (2, [3])
+    assert "too many requests. Try again in a few seconds" in said
+    # Not if the wait is long or unknown, and not for another status.
+    for refusal in (
+        busy(Retry_After="11"),
+        busy(),
+        busy(Retry_After="soon"),
+        answer(b"", "503 Service Unavailable", Retry_After="3"),
+    ):
+        assert tried(refusal, answer())[1:] == (1, [])
+
+
+def test_the_wait_is_not_in_the_time_for_the_page():
+    async def run():
+        left = [busy(Retry_After="1"), answer()]
+
+        async def one(writer):
+            writer.write(left.pop(0))
+            await writer.drain()
+
+        async with Site({"/": one}) as site:
+            fetcher = Fetcher(names(a_test="127.0.0.1"), here, seconds=0.8)
+            return await fetcher.fetch(f"http://a.test:{site.port}/")
+
+    assert asyncio.run(run()).body == b"hello"
+
+
+def test_calls_for_one_host_start_one_after_the_other(monkeypatch):
+    monkeypatch.setattr(net, "PAUSE", 0.3)
+    begun = {}
+
+    async def run():
+        def one(name):
+            async def serve(writer):
+                begun[name] = asyncio.get_running_loop().time()
+                writer.write(answer())
+                await writer.drain()
+
+            return serve
+
+        async with Site({f"/{name}": one(name) for name in "abcd"}) as site:
+            known = names(a_test="127.0.0.1", b_test="127.0.0.1")
+            # Shorter than the last one waits for its turn.
+            fetcher = Fetcher(known, here, seconds=0.5)
+            hosts = {"a": "a.test", "b": "A.test", "c": "a.test", "d": "b.test"}
+            calls = [fetcher.fetch(f"http://{hosts[n]}:{site.port}/{n}") for n in "abcd"]
+            await asyncio.gather(*calls)
+
+    asyncio.run(run())
+    assert begun["b"] - begun["a"] > 0.2
+    assert begun["c"] - begun["b"] > 0.2
+    # Another host does not wait.
+    assert begun["d"] - begun["a"] < 0.2
 
 
 @pytest.mark.parametrize(
