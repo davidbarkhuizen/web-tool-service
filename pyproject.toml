@@ -31,6 +31,8 @@ select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "S"]
 [tool.ruff.lint.per-file-ignores]
 # httpcore decides what these arguments are called.
 "src/web_tool_service/net.py" = ["ASYNC109"]
+# An address stays in one piece, so that a search finds it.
+"src/web_tool_service/known.py" = ["E501"]
 # /tmp is the one in the sandbox.
 "src/web_tool_service/sandbox.py" = ["S108"]
 "tests/*" = ["S"]

@@ -60,11 +60,14 @@ def test_which_addresses_belong_to_a_site():
         "https://stackexchange.com/",
         # The host is another one.
         "https://r.jina.ai/https://www.reddit.com/",
-        "https://web.archive.org/web/2/https://www.reddit.com/",
     ],
 )
 def test_what_has_no_entry(url):
     assert entry_for(url, SITES) is None
+
+
+def test_old_copies_of_a_closed_site_are_not_closed():
+    assert not entry_for("https://web.archive.org/web/2/https://www.reddit.com/", SITES).closed
 
 
 def test_the_first_entry_that_fits_counts():
