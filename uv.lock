@@ -323,7 +323,7 @@ wheels = [
 ]
 
 [[package]]
-name = "web-tool-service"
+name = "yoke-web-service"
 version = "0.8.0"
 source = { editable = "." }
 dependencies = [

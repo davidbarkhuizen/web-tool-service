@@ -1,4 +1,4 @@
-# SearXNG for web-tool-service: only on this machine, with JSON, and with more
+# SearXNG for yoke-web-service: only on this machine, with JSON, and with more
 # engines than it has by default, as some block a user now and then.
 use_default_settings: true
 

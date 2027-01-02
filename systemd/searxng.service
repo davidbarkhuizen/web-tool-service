@@ -1,6 +1,6 @@
-# SearXNG for the user's own systemd, as the README of web-tool-service sets it up.
+# SearXNG for the user's own systemd, as the README of yoke-web-service sets it up.
 [Unit]
-Description=SearXNG, for searches by web-tool-service
+Description=SearXNG, for searches by yoke-web-service
 
 [Service]
 Environment=SEARXNG_SETTINGS_PATH=%h/.local/share/searxng/settings.yml

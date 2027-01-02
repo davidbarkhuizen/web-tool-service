@@ -37,7 +37,7 @@ STRANGER = (
 
 INFO = {
     "interface": 1,
-    "name": "web-tool-service",
+    "name": "yoke-web-service",
     "version": VERSION,
     "boxes": [
         {"name": "web", "purpose": "Search the web, fetch pages and read their text"},

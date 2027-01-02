@@ -1,6 +1,6 @@
 """Known sites that refuse programs, and the official way to what they have.
 
-The table is in known.py. `python -m web_tool_service.sites` tries whether the ways still work."""
+The table is in known.py. `python -m yoke_web_service.sites` tries whether the ways still work."""
 
 import asyncio
 import re
@@ -15,7 +15,7 @@ from .known import SITES, Entry
 KEY = "The user's key for it is sent by itself"
 NO_KEY = (
     "It needs a key, and none is set: tell the user, "
-    "who can add one as the README of web-tool-service says"
+    "who can add one as the README of yoke-web-service says"
 )
 
 

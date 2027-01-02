@@ -6,10 +6,10 @@ import time
 import pytest
 from pdfs import WHITE, pdf, scan, stand_in
 
-from web_tool_service import pdf as module
-from web_tool_service.errors import ToolError
-from web_tool_service.pdf import Reader
-from web_tool_service.sandbox import Failed, Sandbox, TooMuch
+from yoke_web_service import pdf as module
+from yoke_web_service.errors import ToolError
+from yoke_web_service.pdf import Reader
+from yoke_web_service.sandbox import Failed, Sandbox, TooMuch
 
 LONG = b"A line that is long enough"
 # It says how large the picture was that it got.
@@ -199,5 +199,5 @@ def test_without_a_sandbox_nothing_is_read(monkeypatch, tmp_path):
     broken = stand_in(tmp_path / "bin", monkeypatch, "echo 'bwrap: no' >&2; exit 1", "bwrap")
     error = fails(pdf(LONG), more=broken)
     assert (error.status, error.code, error.detail) == (503, "no_sandbox", "bwrap: no")
-    monkeypatch.setattr("web_tool_service.sandbox.missing", lambda *names: ["bwrap"])
+    monkeypatch.setattr("yoke_web_service.sandbox.missing", lambda *names: ["bwrap"])
     assert fails(pdf(LONG)).code == "no_sandbox"

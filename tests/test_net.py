@@ -9,9 +9,9 @@ from datetime import UTC, date, datetime
 import httpcore
 import pytest
 
-from web_tool_service import net
-from web_tool_service.errors import ToolError
-from web_tool_service.net import (
+from yoke_web_service import net
+from yoke_web_service.errors import ToolError
+from yoke_web_service.net import (
     ARCHIVE,
     MOST_BYTES,
     End,
@@ -20,7 +20,7 @@ from web_tool_service.net import (
     check_url,
     is_public,
 )
-from web_tool_service.sites import Entry
+from yoke_web_service.sites import Entry
 
 
 class Site:
@@ -210,7 +210,7 @@ def test_the_request_says_nothing_about_the_user(monkeypatch):
         assert sorted(found) == sorted(
             [b"host", b"user-agent", b"accept", b"accept-encoding", b"connection"]
         )
-        assert b"User-Agent: web-tool-service\r\n" in request
+        assert b"User-Agent: yoke-web-service\r\n" in request
 
 
 def test_who_gets_the_email():
@@ -244,7 +244,7 @@ def test_the_email_goes_only_to_sites_that_ask_for_it(monkeypatch):
             return agents, details
 
     agents, details = asyncio.run(run())
-    assert agents == [b"web-tool-service (me@c.test)", b"web-tool-service"]
+    assert agents == [b"yoke-web-service (me@c.test)", b"yoke-web-service"]
     assert details == ["it asks programs for an email address, and none is set", None]
 
 

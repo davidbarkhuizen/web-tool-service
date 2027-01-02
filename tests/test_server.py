@@ -15,9 +15,9 @@ import pytest
 class Running:
     def __init__(self, runtime):
         self.folder = runtime / "tool-servers"
-        self.file = self.folder / "web-tool-service.json"
+        self.file = self.folder / "yoke-web-service.json"
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "web_tool_service", "--port", "0"],
+            [sys.executable, "-m", "yoke_web_service", "--port", "0"],
             env={**os.environ, "XDG_RUNTIME_DIR": str(runtime)},
             stderr=subprocess.PIPE,
             text=True,
@@ -56,7 +56,7 @@ def running(tmp_path_factory):
 
 def test_clients_find_the_service(running):
     assert running.known["interface"] == 1
-    assert running.known["name"] == "web-tool-service"
+    assert running.known["name"] == "yoke-web-service"
     assert len(bytes.fromhex(running.known["secret"])) == 32
     assert running.file.stat().st_mode & 0o777 == 0o600
     assert running.folder.stat().st_mode & 0o777 == 0o700
@@ -154,7 +154,7 @@ def test_the_end_leaves_nothing(tmp_path):
 
 def test_a_second_one_does_not_replace_the_first(running):
     second = subprocess.run(
-        [sys.executable, "-m", "web_tool_service", "--port", str(running.port)],
+        [sys.executable, "-m", "yoke_web_service", "--port", str(running.port)],
         env={**os.environ, "XDG_RUNTIME_DIR": str(running.folder.parent)},
         capture_output=True,
         text=True,
@@ -168,7 +168,7 @@ def test_a_folder_that_others_can_use_is_refused(tmp_path):
     (tmp_path / "tool-servers").mkdir()
     (tmp_path / "tool-servers").chmod(0o777)
     found = subprocess.run(
-        [sys.executable, "-m", "web_tool_service", "--port", "0"],
+        [sys.executable, "-m", "yoke_web_service", "--port", "0"],
         env={**os.environ, "XDG_RUNTIME_DIR": str(tmp_path)},
         capture_output=True,
         text=True,

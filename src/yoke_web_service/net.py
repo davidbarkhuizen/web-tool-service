@@ -381,7 +381,7 @@ class Fetcher:
         asks = asks_for_email(url)
         headers = {
             "Host": host,
-            "User-Agent": "web-tool-service" + (f" ({call.email})" if asks and call.email else ""),
+            "User-Agent": "yoke-web-service" + (f" ({call.email})" if asks and call.email else ""),
             "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.5",
             "Accept-Encoding": "gzip",
             "Connection": "close",
