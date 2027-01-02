@@ -23,9 +23,12 @@ def test_each_entry_is_in_order(entry):
         # Errors repeat the address, so it must not fit by itself.
         address, pattern = entry.check
         assert not re.search(pattern, address)
-    # No host is in two entries, also not as a subdomain.
+    # What the model fills in has no spaces. Nothing else in an address may have one either.
+    for address in re.findall(r"https://(?:<[^>]*>|[^\s<])+", entry.advice):
+        check_url(re.sub(r"<[^>]*>", "x", address))
+    # No host is in two entries, and one below the host of another entry stands before it.
     for host in entry.hosts:
-        assert [one for one in SITES if is_at(f"https://{host}/", one.hosts)] == [entry]
+        assert entry_for(f"https://{host}/", SITES) is entry
 
 
 def test_which_addresses_belong_to_a_site():
@@ -64,21 +67,50 @@ def test_what_has_no_entry(url):
     assert entry_for(url, SITES) is None
 
 
+def test_the_first_entry_that_fits_counts():
+    below, above = (Entry((host,), "advice", date(2027, 1, 1)) for host in ("a.b.test", "b.test"))
+    sites = (below, above)
+    assert entry_for("https://www.a.b.test/", sites) is below
+    assert entry_for("https://b.test/", sites) is above
+    assert entry_for("https://c.b.test/", sites) is above
+
+
+def entry(host, *check):
+    return Entry((host,), "advice", date(2027, 1, 1), check=check or None)
+
+
 def test_the_command_says_what_no_longer_fits(capsys):
     class Answers:
         async def fetch(self, url):
             if url == "refuses":
                 raise ToolError(502, "site_failed", "it answered with status 401")
-            return SimpleNamespace(body={"fits": b"a word", "other": b"\x1b[31m\xff"}[url])
+            # The first one ends last.
+            await asyncio.sleep(0.05 if url == "slow" else 0)
+            return SimpleNamespace(body=b"a word" if url == "fits" else b"\x1b[31m\xff")
 
-    def entry(host, check=None):
-        return Entry((host,), "advice", date(2027, 1, 1), check=check)
+    good = (entry("a.test", "fits", "word"), entry("b.test", "refuses", "status 401"))
+    bad = (entry("c.test", "slow", "word"), entry("d.test", "other", "word"))
+    assert asyncio.run(check_all(Answers(), (*good, entry("e.test")))) == 0
+    assert capsys.readouterr().out.splitlines() == ["2 of 2 fit"]
+    assert asyncio.run(check_all(Answers(), (*bad, *good))) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "c.test, checked 2027-01-01, slow: '\\x1b[31m\\ufffd'",
+        "d.test, checked 2027-01-01, other: '\\x1b[31m\\ufffd'",
+        "2 of 4 fit",
+    ]
 
-    good = (entry("a.test", ("fits", "word")), entry("b.test", ("refuses", "status 401")))
-    bad = entry("c.test", ("other", "word"))
-    assert asyncio.run(check_all(Answers(), (*good, entry("d.test")))) == 0
-    lines = ["a.test, checked 2027-01-01: ok", "b.test, checked 2027-01-01: ok"]
-    assert capsys.readouterr().out.splitlines() == lines
-    assert asyncio.run(check_all(Answers(), (bad, *good))) == 1
-    wrong = "c.test, checked 2027-01-01: '\\x1b[31m\\ufffd'"
-    assert capsys.readouterr().out.splitlines() == [wrong, *lines]
+
+def test_the_command_makes_few_calls_at_once():
+    class Counts:
+        now = most = 0
+
+        async def fetch(self, url):
+            self.now += 1
+            self.most = max(self.most, self.now)
+            await asyncio.sleep(0.001)
+            self.now -= 1
+            return SimpleNamespace(body=b"a word")
+
+    counts = Counts()
+    asyncio.run(check_all(counts, [entry("a.test", "fits", "word")] * 10))
+    assert counts.most == 4

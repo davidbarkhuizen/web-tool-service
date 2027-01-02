@@ -38,39 +38,47 @@ def _on_way(url: str, way: str) -> bool:
     return _host(url) == _host(way) and urlsplit(url).path.startswith(urlsplit(way).path)
 
 
-def advise(url: str, asked: str, keys: Keys, sites: Iterable[Entry]) -> tuple[str, str]:
+def advise(url: str, asked: str, keys: Keys, sites: Iterable[Entry]) -> tuple[str, str, bool]:
     """The advice for the address that answered, or else for the one that was asked, and what
-    to say about a key for it. Each can be empty."""
+    to say about a key for it. Each can be empty. Last, whether the advice is also for a page
+    with enough text."""
     entry = entry_for(url, sites) or entry_for(asked, sites)
     # A closed site only gets here with the user's key.
     if entry is None or entry.closed:
-        return "", ""
-    circle = entry.way and (_on_way(url, entry.way) or _on_way(asked, entry.way))
+        return "", "", False
+    circle = bool(entry.way) and (_on_way(url, entry.way) or _on_way(asked, entry.way))
     about = ""
     if entry.needs_key and not keys.key_for(entry.way):
         about = NO_KEY
     elif entry.needs_key and not circle:
         about = KEY
-    return "" if circle else entry.advice, about
+    return "" if circle else entry.advice, about, entry.on_full_pages and not circle
 
 
 async def check_all(fetcher, sites: Iterable[Entry] = SITES) -> int:
-    """Prints a line for each check. 1 if one failed, otherwise 0."""
-    failed = 0
-    for entry in sites:
-        if not entry.check:
-            continue
+    """Prints what no longer fits, and how many do. 1 if one failed, otherwise 0."""
+    # The fetcher has such a limit too, but there the time of a call begins before its turn.
+    few = asyncio.Semaphore(4)
+
+    async def one(entry: Entry) -> str:
+        """What to print, or nothing if it fits."""
         address, pattern = entry.check
-        try:
-            text = (await fetcher.fetch(address)).body.decode("utf-8", "replace")
-        except ToolError as error:
-            text = error.message
-        said = "ok"
-        if not re.search(pattern, text):
-            # By a stranger, and on its way to a terminal.
-            failed, said = 1, ascii(text[:200])
-        print(f"{entry.hosts[0]}, checked {entry.checked}: {said}")
-    return failed
+        async with few:
+            try:
+                text = (await fetcher.fetch(address)).body.decode("utf-8", "replace")
+            except ToolError as error:
+                text = error.message
+        if re.search(pattern, text):
+            return ""
+        # By a stranger, and on its way to a terminal.
+        return f"{entry.hosts[0]}, checked {entry.checked}, {address}: {ascii(text[:200])}"
+
+    said = await asyncio.gather(*(one(entry) for entry in sites if entry.check))
+    wrong = [line for line in said if line]
+    for line in wrong:
+        print(line)
+    print(f"{len(said) - len(wrong)} of {len(said)} fit")
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

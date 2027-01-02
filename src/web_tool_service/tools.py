@@ -347,13 +347,25 @@ class Tools:
                 self._kept.put((url, email), page)
         elif search:
             text, notes = to_text(
-                page.body, page.content_type, page.charset, page.url, raw, page.advice
+                page.body,
+                page.content_type,
+                page.charset,
+                page.url,
+                raw,
+                page.advice,
+                page.on_full_pages,
             )
             text, more = await asyncio.to_thread(search.in_text, text, page)
             notes = more + notes
         else:
             text, notes = to_text(
-                page.body, page.content_type, page.charset, page.url, raw, page.advice
+                page.body,
+                page.content_type,
+                page.charset,
+                page.url,
+                raw,
+                page.advice,
+                page.on_full_pages,
             )
             text = cut(hide(text), notes)
             if len(text) > LONG:

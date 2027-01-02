@@ -23,6 +23,9 @@ class Entry:
     closed: bool = False
     # An address, and a pattern for what it answers, or for the message if it refuses.
     check: tuple[str, str] | None = None
+    # Whether the advice is also for a page with enough text, as what was asked for is often
+    # not in it.
+    on_full_pages: bool = False
 
 
 _PAPERS = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI:"
