@@ -25,7 +25,7 @@ from .page import HTML, cut, is_text, to_text
 from .pdf import OCR_PAGES, SECONDS, Reader
 from .search import RESULTS, Searcher
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # From here on, a text in characters is long enough to look for something in it.
 LONG = 15_000
