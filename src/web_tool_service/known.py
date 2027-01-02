@@ -682,17 +682,6 @@ SITES: tuple[Entry, ...] = (
         ),
     ),
     Entry(
-        hosts=("thegazette.co.uk",),
-        advice="For official UK notices, such as insolvencies, fetch "
-        "https://www.thegazette.co.uk/all-notices/notice/data.json?text=<words>&results-page-size=5",
-        checked=_CHECKED,
-        way="https://www.thegazette.co.uk/all-notices/notice/data.json",
-        check=(
-            "https://www.thegazette.co.uk/all-notices/notice/data.json?text=insolvency&results-page-size=1",
-            '"entry"',
-        ),
-    ),
-    Entry(
         hosts=("find-tender.service.gov.uk",),
         advice="For the newest notices of UK public contracts, fetch "
         "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?limit=5",
