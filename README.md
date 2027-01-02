@@ -22,7 +22,7 @@ What is missing is named, and the rest works without it.
 Needed: Linux, and [uv](https://docs.astral.sh/uv/) or `pipx`, with Python 3.11 or newer.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.7.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.8.0
 ```
 
 ### PDF files
@@ -49,9 +49,9 @@ cd ~/.local/share/searxng
 git clone --depth 1 https://github.com/searxng/searxng src
 python3 -m venv venv
 venv/bin/pip install -r src/requirements.txt -r src/requirements-server.txt
-curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/searxng/settings.yml
+curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.8.0/searxng/settings.yml
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/systemd/searxng.service
+curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.8.0/systemd/searxng.service
 systemctl --user daemon-reload
 systemctl --user enable --now searxng
 ```
@@ -66,7 +66,7 @@ Engines block programs now and then. The settings turn on several, and a result 
 
 ```
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/systemd/web-tool-service.service
+curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.8.0/systemd/web-tool-service.service
 systemctl --user daemon-reload
 systemctl --user enable --now web-tool-service
 ```
@@ -235,10 +235,10 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 
 ### Update
 
-**web-tool-service:** install the new version over the old one, with its number in place of `v0.7.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
+**web-tool-service:** install the new version over the old one, with its number in place of `v0.8.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.7.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.8.0
 systemctl --user restart web-tool-service
 ```
 
