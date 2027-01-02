@@ -4,6 +4,7 @@ import pytest
 from pdfs import pdf
 from test_net import Site, answer, here, names
 
+from yoke_web_service import pdf as pdf_module
 from yoke_web_service.errors import ToolError
 from yoke_web_service.kept import Kept, note
 from yoke_web_service.net import End, Fetcher, Page
@@ -52,6 +53,21 @@ def test_reading_on_does_not_fetch_again():
         assert len(site.requests) == 1
 
     run(work, {"/": FILE})
+
+
+@pytest.mark.parametrize("arguments", [{}, {"find": ["page"]}])
+def test_a_kept_file_also_says_how_to_read_on(monkeypatch, arguments):
+    monkeypatch.setattr(pdf_module, "MOST_CHARACTERS", 100)
+
+    async def work(site, fetch, _):
+        for first_page in (1, 2):
+            result = await fetch(first_page=first_page, **arguments)
+            again = f"Call fetch_url again with first_page {first_page + 1} for more"
+            assert result["more"] == again
+        assert result["notes"][-1] == NOTE and len(site.requests) == 1
+        assert "more" not in await fetch(first_page=3, **arguments)
+
+    run(work, {"/": answer(pdf(FIRST, SECOND, FIRST), Content_Type="application/pdf")})
 
 
 def test_the_first_page_is_always_fetched():

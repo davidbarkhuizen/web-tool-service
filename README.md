@@ -171,6 +171,8 @@ curl -H "Authorization: Bearer $(jq -r .secret $server)" \
 
 `GET /v1/info` says which tools there are, and what does not work now.
 
+**If pages of a PDF are left,** the answer also has `more`, a sentence for the model on how to get them, such as `Call fetch_url again with first_page 6 for more`. Leave it out if no model can call the tool.
+
 **`"email"`, beside `"arguments"`, is optional.** The rules of some sites ask programs to say whom to write to, and Wikipedia refuses those that do not. The address goes only to [these sites](src/yoke_web_service/net.py), Wikimedia's and that of the SEC, and only by `https`.
 
 **To look for something** in a long page or a large file, give up to 20 phrases as `find`:
