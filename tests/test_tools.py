@@ -125,11 +125,25 @@ def fetch(answers, path="/", seconds=30, **arguments):
     return asyncio.run(run())
 
 
+LONG = "this is long: to look for something in it, use find"
+
+
+def test_a_long_page_says_how_to_look_for_something():
+    def notes(size, **more):
+        return fetch({"/": answer(b"word " * (size // 5), Content_Type="text/plain")}, **more)[
+            "notes"
+        ]
+
+    assert notes(10_000) == []
+    assert notes(20_000) == [LONG]
+    assert LONG not in notes(20_000, find=["word"])
+
+
 def test_what_broke_off_is_marked():
     text = b"".join(b"line %d\n" % n for n in range(50_000))
     result = fetch({"/": unsized(gzip.compress(text)[:-1000])})
     assert result["text"].startswith("line 0\nline 1\n")
-    assert result["notes"] == ["the page broke off on its way, so its end is missing"]
+    assert result["notes"] == ["the page broke off on its way, so its end is missing", LONG]
     typed = pdf(b"A line that is long enough")
     error = fetch({"/": unsized(gzip.compress(typed)[:-9], "application/pdf")})
     assert (error.code, error.message) == ("site_failed", "this PDF broke off on its way")

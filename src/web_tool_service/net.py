@@ -38,6 +38,10 @@ GZIP = b"\x1f\x8b"
 PACKED = ("application/gzip", "application/x-gzip", "application/octet-stream")
 PDF = "application/pdf"
 REDIRECTS = 5
+# Between the starts of two calls for the same host, as some sites refuse several at once.
+PAUSE = 1.0
+# If a site has had too many requests and asks for no more than this, it is asked once more.
+MOST_PATIENCE = 10
 
 # Sites whose rules ask programs to say whom to write to. Only they get the user's address.
 ASK_FOR_EMAIL = (
@@ -110,6 +114,11 @@ class _NoSuchHost(Exception):
 
 class _BrokenOff(Exception):
     pass
+
+
+class _Later(Exception):
+    def __init__(self, seconds: int):
+        self.seconds = seconds
 
 
 class _Checked(httpcore.AsyncNetworkBackend):
@@ -255,6 +264,8 @@ class _Call:
     limit: asyncio.Timeout
     # For the address that the client gave, until it leads to another host.
     key: Key | None
+    # Whether a site may still be asked once more.
+    patient: bool = True
 
 
 class Fetcher:
@@ -276,9 +287,13 @@ class Fetcher:
         self._search_seconds = search_seconds
         self.keys = keys or Keys()
         self._few = asyncio.Semaphore(4)
+        # When the next call for a host may start.
+        self._next: dict[str, float] = {}
 
     async def fetch(self, url: str, email: str | None = None, search: Search | None = None) -> Page:
         url = check_url(url)
+        # Not in the time for the page.
+        await self._turn(urlsplit(url).hostname or "")
         try:
             async with asyncio.timeout(self._seconds) as limit, self._few:
                 key = self.keys.key_for(url)
@@ -286,12 +301,19 @@ class Fetcher:
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
 
+    async def _turn(self, host: str) -> None:
+        now = asyncio.get_running_loop().time()
+        self._next = {host: at for host, at in self._next.items() if at > now}
+        start = self._next.get(host, now)
+        self._next[host] = start + PAUSE
+        await asyncio.sleep(start - now)
+
     async def _follow(self, url: str, call: _Call) -> Page:
         leads_on = "the page leads on to an address that is not followed"
         for _ in range(REDIRECTS + 1):
             host = urlsplit(url).hostname or ""
             try:
-                page, to = await self._get(url, call)
+                page, to = await self._patiently(url, call)
             except _NotPublic as error:
                 message = "this address cannot be fetched"
                 raise ToolError(422, "not_public", message, str(error)) from None
@@ -319,6 +341,15 @@ class Fetcher:
                 raise ToolError(502, "site_failed", leads_on, "from https to http")
             url = following
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
+
+    async def _patiently(self, url: str, call: _Call) -> tuple[Page | None, str]:
+        try:
+            return await self._get(url, call)
+        except _Later as later:
+            call.patient = False
+            call.limit.reschedule(call.limit.when() + later.seconds)
+            await asyncio.sleep(later.seconds)
+        return await self._get(url, call)
 
     async def _get(self, url: str, call: _Call) -> tuple[Page | None, str]:
         """A page, or where it leads."""
@@ -354,6 +385,10 @@ class Fetcher:
             }
             if answer.status in (301, 302, 303, 307, 308) and "location" in found:
                 return None, found["location"]
+            if answer.status == 429 and call.patient:
+                wait = _wait(found.get("retry-after", ""), datetime.now(UTC))
+                if wait is not None and wait <= MOST_PATIENCE:
+                    raise _Later(max(wait, 1))
             if answer.status != 200:
                 message = _refusal(url, call.asked, answer.status, found.get("retry-after", ""))
                 about_key = self._about_key(url, call)
@@ -450,10 +485,12 @@ def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
         message += ", so it refuses this. Do not try this address again"
         message += ". Others of the site may work"
     elif status == 429:
-        again = "It does not say when to try again. Wait some minutes"
-        message += ": too many requests. " + (f"Try again in {wait}" if wait else again)
+        again = f"Try again in {wait}" if wait else "It does not say when to try again"
+        message += f": too many requests. {again}. Fetch other things first, and then this alone"
     elif status == 503 and wait:
         message += f". Try again in {wait}"
+    elif status == 404 and _archived(asked):
+        message += ", so the archive probably has no copy of this address"
     return message
 
 
@@ -466,18 +503,24 @@ def _short(text: str, most: int) -> str:
     return text if len(text) <= most else text[:most] + "…"
 
 
-def wait_in_words(retry_after: str, now: datetime) -> str | None:
-    """The header has seconds or a date. What is longer than a year is no help."""
+def _wait(retry_after: str, now: datetime) -> int | None:
+    """In seconds. The header has those, or a date."""
     if re.fullmatch(r"[0-9]{1,8}", retry_after):
-        seconds = int(retry_after)
-    else:
-        try:
-            date = parsedate_to_datetime(retry_after)
-        except (ValueError, OverflowError):
-            return None
-        # Without a time zone, it is UTC.
-        date = date if date.tzinfo else date.replace(tzinfo=UTC)
-        seconds = math.ceil((date - now).total_seconds())
+        return int(retry_after)
+    try:
+        date = parsedate_to_datetime(retry_after)
+    except (ValueError, OverflowError):
+        return None
+    # Without a time zone, it is UTC.
+    date = date if date.tzinfo else date.replace(tzinfo=UTC)
+    return math.ceil((date - now).total_seconds())
+
+
+def wait_in_words(retry_after: str, now: datetime) -> str | None:
+    """What is longer than a year is no help."""
+    seconds = _wait(retry_after, now)
+    if seconds is None:
+        return None
     for size, name in ((86_400, "days"), (3_600, "hours"), (60, "minutes")):
         # So that none of them is ever 1.
         if seconds > size * 1.5:

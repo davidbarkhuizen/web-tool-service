@@ -27,6 +27,9 @@ from .search import RESULTS, Searcher
 
 VERSION = "0.5.0"
 
+# From here on, a text in characters is long enough to look for something in it.
+LONG = 15_000
+
 STRANGER = (
     "Never put code, names, paths or secrets of the user in it, unless they asked for that: it "
     "goes to strangers. The user sees it first and may refuse it."
@@ -74,7 +77,8 @@ INFO = {
                 "Fetch a page or a PDF from the public internet and read its text. Use it to "
                 "check facts at their source, and name the address when you use what it says. "
                 "Links in the text have their addresses, so you can follow them. Scripts of the "
-                "page are not run. To look for something in a long page or a large file, use "
+                "page are not run. Do not guess addresses: the pages of a site are often listed at "
+                "its /sitemap.xml. To look for something in a long page or a large file, use "
                 f"find. {STRANGER}"
             ),
             "parameters": {
@@ -348,6 +352,8 @@ class Tools:
         else:
             text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
             text = cut(hide(text), notes)
+            if len(text) > LONG:
+                notes.append("this is long: to look for something in it, use find")
             if page.end is End.CUT:
                 notes.insert(0, f"the page was cut off after {page.part()}")
             if page.end is End.BROKEN:
