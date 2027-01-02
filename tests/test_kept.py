@@ -4,11 +4,11 @@ import pytest
 from pdfs import pdf
 from test_net import Site, answer, here, names
 
-from web_tool_service.errors import ToolError
-from web_tool_service.kept import Kept, note
-from web_tool_service.net import End, Fetcher, Page
-from web_tool_service.pdf import Reader
-from web_tool_service.tools import Tools
+from yoke_web_service.errors import ToolError
+from yoke_web_service.kept import Kept, note
+from yoke_web_service.net import End, Fetcher, Page
+from yoke_web_service.pdf import Reader
+from yoke_web_service.tools import Tools
 
 FIRST, SECOND = b"The first page of this file", b"The second page of this file"
 FILE = answer(pdf(FIRST, SECOND), Content_Type="application/pdf")

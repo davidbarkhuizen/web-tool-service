@@ -4,7 +4,7 @@ Description=Search the web, fetch pages and read PDF files, for a language model
 Wants=searxng.service
 
 [Service]
-ExecStart=%h/.local/bin/web-tool-service
+ExecStart=%h/.local/bin/yoke-web-service
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

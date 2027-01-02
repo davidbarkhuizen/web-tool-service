@@ -11,13 +11,13 @@ import pytest
 from pdfs import pdf
 from test_net import Site, answer, certified, here, names, unsized
 
-from web_tool_service import keys as module
-from web_tool_service.errors import ToolError
-from web_tool_service.keys import HIDDEN, BadKeys, Hider, Keys, read_keys
-from web_tool_service.net import ARCHIVE, Fetcher
-from web_tool_service.search import Searcher
-from web_tool_service.sites import NO_KEY, Entry
-from web_tool_service.tools import INFO, Tools
+from yoke_web_service import keys as module
+from yoke_web_service.errors import ToolError
+from yoke_web_service.keys import HIDDEN, BadKeys, Hider, Keys, read_keys
+from yoke_web_service.net import ARCHIVE, Fetcher
+from yoke_web_service.search import Searcher
+from yoke_web_service.sites import NO_KEY, Entry
+from yoke_web_service.tools import INFO, Tools
 
 # Invented, with characters that are written in another way in addresses, HTML and JSON.
 KEY = 'invented/key&"1234'
@@ -342,7 +342,7 @@ def test_there_can_be_several_sites(tmp_path):
 
 
 def test_a_mistake_stops_the_start(tmp_path):
-    folder = tmp_path / "config" / "web-tool-service"
+    folder = tmp_path / "config" / "yoke-web-service"
     folder.mkdir(parents=True)
     write(folder, SITE, mode=0o644)
     environment = {
@@ -352,7 +352,7 @@ def test_a_mistake_stops_the_start(tmp_path):
     }
 
     def start(*options):
-        command = [sys.executable, "-m", "web_tool_service", "--port", "0", *options]
+        command = [sys.executable, "-m", "yoke_web_service", "--port", "0", *options]
         found = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=10)
         assert KEY not in found.stderr and "Traceback" not in found.stderr
         return found.returncode, found.stderr

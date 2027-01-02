@@ -71,7 +71,7 @@ def announced(path: Path, port: int, secret: str):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="web-tool-service", description=__doc__)
+    parser = argparse.ArgumentParser(prog="yoke-web-service", description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help=f"on 127.0.0.1. Default: {PORT}")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument(
@@ -121,7 +121,7 @@ def main() -> None:
             timeout_graceful_shutdown=2,
         )
         with announced(where, port, secret):
-            logging.info("web-tool-service %s at http://127.0.0.1:%s", VERSION, port)
+            logging.info("yoke-web-service %s at http://127.0.0.1:%s", VERSION, port)
             with contextlib.suppress(KeyboardInterrupt):
                 uvicorn.Server(config).run(sockets=[listener])
 

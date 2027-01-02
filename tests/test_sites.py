@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from web_tool_service.errors import ToolError
-from web_tool_service.net import check_url
-from web_tool_service.sites import SITES, Entry, check_all, entry_for, is_at
+from yoke_web_service.errors import ToolError
+from yoke_web_service.net import check_url
+from yoke_web_service.sites import SITES, Entry, check_all, entry_for, is_at
 
 
 @pytest.mark.parametrize("entry", SITES, ids=lambda entry: entry.hosts[0])

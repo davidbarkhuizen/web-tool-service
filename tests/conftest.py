@@ -1,6 +1,6 @@
 import pytest
 
-from web_tool_service import net
+from yoke_web_service import net
 
 
 @pytest.fixture(autouse=True)

@@ -10,16 +10,16 @@ import pytest
 from pdfs import WHITE, pdf
 from test_net import Site, answer, here, names, unsized
 
-from web_tool_service import net
-from web_tool_service import pdf as pdf_module
-from web_tool_service import tools as module
-from web_tool_service.errors import ToolError
-from web_tool_service.find import OTHERS
-from web_tool_service.net import Fetcher
-from web_tool_service.search import Searcher
-from web_tool_service.server import make_app
-from web_tool_service.sites import Entry
-from web_tool_service.tools import INFO, Tools
+from yoke_web_service import net
+from yoke_web_service import pdf as pdf_module
+from yoke_web_service import tools as module
+from yoke_web_service.errors import ToolError
+from yoke_web_service.find import OTHERS
+from yoke_web_service.net import Fetcher
+from yoke_web_service.search import Searcher
+from yoke_web_service.server import make_app
+from yoke_web_service.sites import Entry
+from yoke_web_service.tools import INFO, Tools
 
 
 def test_a_page_is_fetched_and_read():

@@ -92,7 +92,7 @@ class Hider:
 
 def default_path() -> Path:
     folder = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(folder) / "web-tool-service" / "keys.toml"
+    return Path(folder) / "yoke-web-service" / "keys.toml"
 
 
 def read_keys(path: Path, needed: bool = False) -> Keys:

@@ -1,7 +1,7 @@
 import pytest
 
-from web_tool_service.errors import ToolError
-from web_tool_service.page import MOST_CHARACTERS, cut, to_text
+from yoke_web_service.errors import ToolError
+from yoke_web_service.page import MOST_CHARACTERS, cut, to_text
 
 URL = "https://example.com/dir/page"
 

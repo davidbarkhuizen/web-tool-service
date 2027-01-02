@@ -4,8 +4,8 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from web_tool_service.errors import ToolError
-from web_tool_service.search import Searcher
+from yoke_web_service.errors import ToolError
+from yoke_web_service.search import Searcher
 
 
 def result(number, **more):

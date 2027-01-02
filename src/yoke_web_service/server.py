@@ -22,7 +22,7 @@ MOST_FILE_REQUEST = MOST_BYTES // 3 * 4 + MOST_REQUEST
 
 EMAIL = r"(?=.{3,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+"
 
-log = logging.getLogger("web_tool_service")
+log = logging.getLogger("yoke_web_service")
 
 
 class Access:

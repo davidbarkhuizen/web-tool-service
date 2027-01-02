@@ -3,7 +3,7 @@ import unicodedata
 
 import pytest
 
-from web_tool_service.find import (
+from yoke_web_service.find import (
     AROUND,
     BLOCK,
     FAR,
