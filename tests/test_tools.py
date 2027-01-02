@@ -329,6 +329,26 @@ def test_little_text_of_a_known_site_brings_advice():
     assert fetch(page)["notes"] == []
 
 
+def test_some_known_sites_bring_advice_with_any_page():
+    def entry(**more):
+        return (Entry(("a.test",), "Go there", date(2027, 1, 1), **more),)
+
+    def notes(body, sites, path="/", kind="text/html", **more):
+        found = fetch({path: answer(body, Content_Type=kind)}, path, sites=sites, **more)
+        return found["notes"]
+
+    sites = entry(on_full_pages=True, way="https://a.test/way/")
+    full = b"<p>" + b"Ann " * 100
+    searched = "searched the text of the whole page, and not its source"
+    assert notes(full, sites) == ["Go there"]
+    assert notes(full, sites, find=["ann"]) == [searched, "Go there"]
+    assert notes(b"<p>Ann", sites) == ["Go there"]
+    assert notes(full, sites, raw=True) == []
+    assert notes(b'{"a": 1}', sites, kind="application/json") == []
+    assert notes(full, sites, "/way/x") == []
+    assert notes(full, entry()) == []
+
+
 def test_the_pages_of_a_pdf_are_searched():
     body = pdf(b"A long page of the very first kind", b"Another kind of page\nwith the word page")
     kind = {"Content_Type": "application/pdf"}

@@ -6,6 +6,7 @@ import subprocess
 import time
 from datetime import UTC, date, datetime
 
+import httpcore
 import pytest
 
 from web_tool_service import net
@@ -473,6 +474,7 @@ def leading(host):
         ("401 No", f"401{REFUSES}. Fetch the way of A"),
         ("403 No", f"403{REFUSES}. Fetch the way of A"),
         ("202 Accepted", "202. Fetch the way of A"),
+        ("203 Copied", "203. Fetch the way of A"),
         (
             "429 Busy",
             "429: too many requests. It does not say when to try again. Fetch other things "
@@ -501,6 +503,47 @@ def test_the_site_that_answered_comes_before_the_one_that_was_asked(host, to, ad
     assert refused("/", pages, host)[0] == (
         f"START/ leads on to {to}, which answered with status 403{REFUSES}. {advice}"
     )
+
+
+def test_an_unknown_site_with_203_is_as_any_error():
+    message = refused("/", {"/": answer(b"", "203 Copied")}, "c.test")[0]
+    assert message == "START/ answered with status 203"
+
+
+@pytest.mark.parametrize(
+    ("address", "advice"),
+    [
+        ("https://a.test:1/", ". Fetch the way of A"),
+        ("https://a.test:1/way/x", ""),
+        ("https://c.test:1/", ""),
+    ],
+)
+def test_a_known_site_that_gives_no_answer_brings_advice(address, advice):
+    host = address[8:14]
+
+    async def late(*_):
+        raise httpcore.ConnectTimeout
+
+    async def never(*_):
+        await asyncio.sleep(60)
+
+    refusing = names(a_test="127.0.0.1", c_test="127.0.0.1")
+    for resolve, code, message, detail in (
+        (refusing, "site_failed", f"{host} cannot be reached", "no connection"),
+        (late, "timeout", f"no answer from {host} in time", None),
+        (never, "timeout", "no answer in time", None),
+    ):
+        seconds = 0.05 if resolve is never else 30
+        error = failing(Fetcher(resolve, here, seconds=seconds, sites=KNOWN), address)
+        assert (error.code, error.message, error.detail) == (code, message + advice, detail)
+
+
+def test_a_host_that_does_not_exist_brings_no_advice():
+    async def nowhere(*_):
+        raise OSError
+
+    error = failing(Fetcher(nowhere, here, sites=KNOWN), "https://a.test/")
+    assert (error.message, error.detail) == ("a.test cannot be reached", "no such host")
 
 
 def test_advice_does_not_lead_in_a_circle():
@@ -697,11 +740,15 @@ def test_certificates_are_checked(tmp_path):
             for host, context in [("a", None), ("b", trusting), ("a", trusting)]:
                 resolve = names(a_test="127.0.0.1", b_test="127.0.0.1")
                 try:
-                    fetcher = Fetcher(resolve, here, context)
+                    fetcher = Fetcher(resolve, here, context, sites=KNOWN)
                     found.append((await fetcher.fetch(f"https://{host}.test:{site.port}/")).body)
                 except ToolError as error:
-                    found.append(error.detail)
+                    found.append((error.message, error.detail))
         return found
 
     wrong = "its certificate is not valid"
-    assert asyncio.run(run()) == [wrong, wrong, b"hello"]
+    assert asyncio.run(run()) == [
+        ("a.test cannot be reached. Fetch the way of A", wrong),
+        ("b.test cannot be reached. Fetch the way of B", wrong),
+        b"hello",
+    ]

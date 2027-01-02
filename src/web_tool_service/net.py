@@ -199,8 +199,9 @@ class Page:
     about_key: str | None = None
     # Whether the site lets it be used for another call.
     keep: bool = True
-    # Where else to look, if it has little text.
+    # Where else to look, if it has little text, or also if it has enough.
     advice: str = ""
+    on_full_pages: bool = False
 
     def part(self, why: str = "") -> str:
         """How much of it was read."""
@@ -302,7 +303,13 @@ class Fetcher:
             async with asyncio.timeout(self._seconds) as limit, self._few:
                 return await self._follow(url, _Call(url, email, search, limit, key))
         except TimeoutError:
-            raise ToolError(504, "timeout", "no answer in time") from None
+            raise ToolError(
+                504, "timeout", self._with_advice("no answer in time", url, url)
+            ) from None
+
+    def _with_advice(self, message: str, url: str, asked: str) -> str:
+        advice, about_way, _ = advise(url, asked, self.keys, self._sites)
+        return ". ".join(filter(None, (message, advice, about_way)))
 
     def _stop_if_closed(self, url: str, asked: str, key: Key | None) -> None:
         """Before anything is sent or looked up. With a key that will be sent, the user has an
@@ -333,12 +340,14 @@ class Fetcher:
                 detail = "no such host"
                 raise ToolError(502, "site_failed", f"{host} cannot be reached", detail) from None
             except (httpcore.ConnectTimeout, httpcore.ReadTimeout, httpcore.WriteTimeout):
-                raise ToolError(504, "timeout", f"no answer from {host} in time") from None
+                message = self._with_advice(f"no answer from {host} in time", url, call.asked)
+                raise ToolError(504, "timeout", message) from None
             except (httpcore.NetworkError, httpcore.ProtocolError, OSError) as error:
                 certificate = isinstance(error.__context__, ssl.SSLCertVerificationError)
                 certificate = certificate or "CERTIFICATE_VERIFY" in str(error)
                 detail = "its certificate is not valid" if certificate else "no connection"
-                raise ToolError(502, "site_failed", f"{host} cannot be reached", detail) from None
+                message = self._with_advice(f"{host} cannot be reached", url, call.asked)
+                raise ToolError(502, "site_failed", message, detail) from None
             except zlib.error:
                 raise ToolError(502, "site_failed", f"{host} sent a damaged page") from None
             if page is not None:
@@ -404,8 +413,8 @@ class Fetcher:
                     raise _Later(max(wait, 1))
             if answer.status != 200:
                 advice = about_way = ""
-                if answer.status in (202, 401, 403, 429):
-                    advice, about_way = advise(url, call.asked, self.keys, self._sites)
+                if answer.status in (202, 203, 401, 403, 429):
+                    advice, about_way, _ = advise(url, call.asked, self.keys, self._sites)
                 retry_after = found.get("retry-after", "")
                 message = _refusal(url, call.asked, answer.status, retry_after, not advice)
                 about_key = self._about_key(url, call)
@@ -453,8 +462,11 @@ class Fetcher:
         size = int(length) if sized else None
         about_key = self._about_key(url, call)
         keep = not _no_store(answer.headers)
-        advice = ". ".join(filter(None, advise(url, call.asked, self.keys, self._sites)))
-        page = Page(url, kind, charset, body, read, end, size, packed, about_key, keep, advice)
+        advice, about_way, full = advise(url, call.asked, self.keys, self._sites)
+        advice = ". ".join(filter(None, (advice, about_way)))
+        page = Page(
+            url, kind, charset, body, read, end, size, packed, about_key, keep, advice, full
+        )
         return page, ""
 
     def _about_key(self, url: str, call: _Call) -> str | None:

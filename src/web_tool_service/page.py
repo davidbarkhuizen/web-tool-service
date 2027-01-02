@@ -44,15 +44,17 @@ def to_text(
     url: str,
     raw: bool = False,
     advice: str = "",
+    on_full_pages: bool = False,
 ) -> tuple[str, list[str]]:
     """The text, or with `raw` the source, and what the model has to know about it. It can be
-    longer than what is given. `advice` is for a page with little text."""
+    longer than what is given. `advice` is for a page with little text, or with
+    `on_full_pages` for any."""
     kind = content_type or _guess(body)
     if decoder := decoder_for(body, content_type, charset, raw):
         return decoder.decode(body, True), []
     if kind in HTML:
         source = body.decode(_encoding(body, charset, meta=True), "replace")
-        text, notes = _from_html(source, url, advice)
+        text, notes = _from_html(source, url, advice, on_full_pages)
     else:
         # The type is by a stranger, so it is only named if it looks like one.
         known = re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,60}", kind)
@@ -123,7 +125,7 @@ def _encoding(body: bytes, charset: str | None, meta: bool) -> str:
     return "utf-8"
 
 
-def _from_html(source: str, url: str, advice: str) -> tuple[str, list[str]]:
+def _from_html(source: str, url: str, advice: str, on_full_pages: bool) -> tuple[str, list[str]]:
     # Zero bytes would end the page for the parser.
     data = source.replace("\0", "\ufffd").encode("utf-8", "replace")
     parser = html.HTMLParser(
@@ -144,7 +146,7 @@ def _from_html(source: str, url: str, advice: str) -> tuple[str, list[str]]:
     little = len(text) < LITTLE
     if little and len(data) > LARGE:
         notes.append("there is little text: the page may be made by scripts, which are not run")
-    if little and advice:
+    if advice and (little or on_full_pages):
         notes.append(advice)
     if title and title not in text[:1000]:
         text = f"Title: {title}\n\n{text}"
