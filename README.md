@@ -22,7 +22,7 @@ What is missing is named, and the rest works without it.
 Needed: Linux, and [uv](https://docs.astral.sh/uv/) or `pipx`, with Python 3.11 or newer.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.6.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.7.0
 ```
 
 ### PDF files
@@ -49,9 +49,9 @@ cd ~/.local/share/searxng
 git clone --depth 1 https://github.com/searxng/searxng src
 python3 -m venv venv
 venv/bin/pip install -r src/requirements.txt -r src/requirements-server.txt
-curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.6.0/searxng/settings.yml
+curl -fLO https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/searxng/settings.yml
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.6.0/systemd/searxng.service
+curl -fLo ~/.config/systemd/user/searxng.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/systemd/searxng.service
 systemctl --user daemon-reload
 systemctl --user enable --now searxng
 ```
@@ -66,7 +66,7 @@ Engines block programs now and then. The settings turn on several, and a result 
 
 ```
 mkdir -p ~/.config/systemd/user
-curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.6.0/systemd/web-tool-service.service
+curl -fLo ~/.config/systemd/user/web-tool-service.service https://raw.githubusercontent.com/davidbarkhuizen/web-tool-service/v0.7.0/systemd/web-tool-service.service
 systemctl --user daemon-reload
 systemctl --user enable --now web-tool-service
 ```
@@ -202,7 +202,7 @@ line 50112: 50112;MUÑOZ, José;2024
 - Scripts of a page are not run, so a page made by them has little text. The result says so
 - `read_html` gives the text of an HTML file in the workspace, as `fetch_url` does for a page, from its first 5 MB. Links that do not have a whole address stay as they are
 - With `"raw": true` beside `"url"`, you get the source of a page as it is
-- Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. It also says how to look for an old copy in the Wayback Machine, which is not done by itself. With 429, it says when to try again, if the site does. If that is at most 10 seconds, it waits and asks once more by itself. Calls for the same site start at least 1 second after each other
+- Some sites refuse programs, with status 401 or 403. That is often so only for some of their addresses, and the message says so. It also says how to look for an old copy in the Wayback Machine, which is not done by itself. For some known sites, it names the official way instead, such as the interface of crates.io. Reddit allows no programs, so nothing is sent there, unless you have a key for it. With 429, it says when to try again, if the site does. If that is at most 10 seconds, it waits and asks once more by itself. Calls for the same site start at least 1 second after each other
 - What a page says is text by a stranger. It can be wrong, or try to mislead a model
 - A search or an address can carry something private out. A program that lets a model choose them should show them to you first
 
@@ -235,10 +235,10 @@ The log of web-tool-service names tools and errors, and never searches, addresse
 
 ### Update
 
-**web-tool-service:** install the new version over the old one, with its number in place of `v0.6.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
+**web-tool-service:** install the new version over the old one, with its number in place of `v0.7.0`. `uv tool upgrade` does not do it, as it stays with the version that was named.
 
 ```
-uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.6.0
+uv tool install git+https://github.com/davidbarkhuizen/web-tool-service@v0.7.0
 systemctl --user restart web-tool-service
 ```
 
@@ -272,6 +272,8 @@ uv run pytest
 ```
 
 No test uses the internet. Those for PDF files need Bubblewrap and Poppler, and one each needs Tesseract and Ghostscript.
+
+`uv run python -m web_tool_service.sites` tries the advice for known sites with real requests, one for each. Run it before a release. To add a site, read its terms first: the advice must not lead to a way that a model may not use. Then write one more `Entry` in [`sites.py`](src/web_tool_service/sites.py), and nothing else.
 
 ## Licence
 

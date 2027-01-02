@@ -3,6 +3,7 @@ import base64
 import gzip
 import ipaddress
 import json
+from datetime import date
 
 import httpcore
 import pytest
@@ -17,6 +18,7 @@ from web_tool_service.find import OTHERS
 from web_tool_service.net import Fetcher
 from web_tool_service.search import Searcher
 from web_tool_service.server import make_app
+from web_tool_service.sites import Entry
 from web_tool_service.tools import INFO, Tools
 
 
@@ -109,13 +111,13 @@ def test_a_pdf_on_the_web_is_read():
     assert second["text"].startswith("[page 2 of 2: ")
 
 
-def fetch(answers, path="/", seconds=30, **arguments):
+def fetch(answers, path="/", seconds=30, sites=(), **arguments):
     """What the tool gives for a page of a.test, or its error."""
 
     async def run():
         async with Site(answers) as site:
             resolve = names(a_test="127.0.0.1", b_test="127.0.0.1")
-            tools = Tools(Fetcher(resolve, here, search_seconds=seconds))
+            tools = Tools(Fetcher(resolve, here, search_seconds=seconds, sites=sites))
             url = f"http://a.test:{site.port}{path}"
             try:
                 return await tools.call("fetch_url", {"url": url, **arguments})
@@ -315,6 +317,16 @@ def test_the_text_of_a_page_is_searched_or_its_source():
     ]
     result = fetch({"/": answer(long, **html)}, find=["ann", "lee"], raw=True)
     assert "line 450001: … " in result["text"] and "No line" not in result["text"]
+
+
+def test_little_text_of_a_known_site_brings_advice():
+    sites = (Entry(("a.test",), "Go there", date(2027, 1, 1)),)
+    page = {"/": answer(b"<p>Ann", Content_Type="text/html")}
+    searched = "searched the text of the whole page, and not its source"
+    assert fetch(page, sites=sites)["notes"] == ["Go there"]
+    assert fetch(page, sites=sites, find=["ann"])["notes"] == [searched, "Go there"]
+    assert fetch(page, sites=sites, raw=True)["notes"] == []
+    assert fetch(page)["notes"] == []
 
 
 def test_the_pages_of_a_pdf_are_searched():

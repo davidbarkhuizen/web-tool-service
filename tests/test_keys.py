@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import traceback
+from datetime import date
 
 import pytest
 from pdfs import pdf
@@ -12,9 +13,10 @@ from test_net import Site, answer, certified, here, names, unsized
 
 from web_tool_service import keys as module
 from web_tool_service.errors import ToolError
-from web_tool_service.keys import HIDDEN, BadKeys, Hider, read_keys
-from web_tool_service.net import Fetcher
+from web_tool_service.keys import HIDDEN, BadKeys, Hider, Keys, read_keys
+from web_tool_service.net import ARCHIVE, Fetcher
 from web_tool_service.search import Searcher
+from web_tool_service.sites import NO_KEY, Entry
 from web_tool_service.tools import INFO, Tools
 
 # Invented, with characters that are written in another way in addresses, HTML and JSON.
@@ -55,6 +57,7 @@ class Trial:
         self.keys = read_keys(write(folder))
         self.tls, self.trusting = certificates
         self.monkeypatch = monkeypatch
+        self.sites = ()
 
     def fetch(self, answers, path="/", host="api.test", scheme="https", usual=True, **arguments):
         """What the tool gives, or its error, and the key in each request."""
@@ -68,7 +71,9 @@ class Trial:
                 if usual:
                     self.monkeypatch.setattr(module, "PORTS", (None, 443, site.port))
                 known = dict.fromkeys(["api_test", "www_api_test", "b_test"], "127.0.0.1")
-                fetcher = Fetcher(names(**known), here, self.trusting, keys=self.keys)
+                fetcher = Fetcher(
+                    names(**known), here, self.trusting, keys=self.keys, sites=self.sites
+                )
                 url = f"{scheme}://{host}:{site.port}{path}"
                 try:
                     result = await Tools(fetcher).call("fetch_url", {"url": url, **arguments})
@@ -134,6 +139,48 @@ def test_a_refusal_says_whether_the_key_was_sent(trial):
     assert KEY not in str(error.as_json())
     error, _ = trial.fetch(pages, usual=False)
     assert error.message.endswith("No key was sent, as that needs https and the usual port")
+
+
+def test_a_refusal_says_whether_the_official_way_has_a_key(trial):
+    hosts, way = ("api.test", "b.test"), "https://api.test/way/"
+    trial.sites = (Entry(hosts, "Fetch the way", date(2027, 1, 1), way=way, needs_key=True),)
+    keys = trial.keys
+
+    def message(path="/", status="403 Forbidden", **more):
+        error, _ = trial.fetch({path: answer(b"", status)}, path, **more)
+        return error.message.partition("Do not try this address again. ")[2]
+
+    sent = "The key for this site was sent"
+    assert message() == f"{sent}. Fetch the way. The user's key for it is sent by itself"
+    # Whoever is on the way already is not sent there again.
+    assert message("/way/x", "401 No") == f"Others of the site may work. {sent}"
+    trial.keys = Keys()
+    assert message(host="b.test") == f"Fetch the way. {NO_KEY}"
+    for status in ("401 No", "403 No"):
+        # What needs a key is in no archive.
+        assert message("/way/x", status) == f"Others of the site may work. {NO_KEY}"
+    # Also as a note, where what is said about the key of the site itself stays last.
+    page = {"/": answer(b"<p>x", Content_Type="text/html")}
+    assert trial.fetch(page)[0]["notes"] == [f"Fetch the way. {NO_KEY}"]
+    trial.keys = keys
+    notes = ["Fetch the way. The user's key for it is sent by itself", sent.lower()]
+    assert [note.lower() for note in trial.fetch(page)[0]["notes"]] == [n.lower() for n in notes]
+
+
+def test_a_key_opens_a_closed_site(trial):
+    trial.sites = (Entry(("api.test",), "It is closed", date(2027, 1, 1), closed=True),)
+    result, sent = trial.fetch({"/": answer(b"hello", Content_Type="text/plain")})
+    assert (result["text"], sent) == ("hello", [True])
+    error, sent = trial.fetch({"/": answer(b"", "403 Forbidden")})
+    assert error.message.endswith("Others of the site may work. The key for this site was sent")
+    assert sent == [True]
+    # Only if it would be sent.
+    error, sent = trial.fetch({}, usual=False)
+    assert error.message.endswith(" was not fetched. It is closed") and sent == []
+    leads = {"/": answer(b"", "302 Found", Location="https://api.test:PORT/")}
+    error, sent = trial.fetch(leads, host="b.test")
+    assert error.message.endswith(" leads on to api.test, and that was not fetched. It is closed")
+    assert sent == [False] and ARCHIVE not in error.message
 
 
 def test_a_key_that_comes_back_is_removed(trial):

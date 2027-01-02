@@ -2,7 +2,7 @@
 
 A service that searches the web, fetches pages as text, and reads the text of PDF and HTML files, over HTTP. Below, it is called **the service**.
 
-Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. 0.2.0, also from that day, looks for phrases in large files, gives the source of a page, and has keys for single sites. 0.3.0, again from that day, reads HTML files, and says how to look for an old copy of a page. 0.4.0, of 1 January 2027, keeps PDF files from the web for reading on. 0.5.0, also from that day, takes the path of a file in place of its name, and needs yoke 0.10.0 or newer to read files of a workspace. 0.6.0, of 2 January 2027, is easier on sites that refuse many requests, and says more often how to go on. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
+Proposed on 31 December 2026. **Built,** and released as 0.1.0 on the same day. 0.2.0, also from that day, looks for phrases in large files, gives the source of a page, and has keys for single sites. 0.3.0, again from that day, reads HTML files, and says how to look for an old copy of a page. 0.4.0, of 1 January 2027, keeps PDF files from the web for reading on. 0.5.0, also from that day, takes the path of a file in place of its name, and needs yoke 0.10.0 or newer to read files of a workspace. 0.6.0, of 2 January 2027, is easier on sites that refuse many requests, and says more often how to go on. 0.7.0, also from that day, names the official way if a known site refuses, and asks nothing of Reddit. [The README](../README.md) says how to install and run it. The needs behind it came from [yoke](https://github.com/davidbarkhuizen/yoke), an LLM-integrated work environment for the terminal, which is its first client. It can be read without knowing yoke.
 
 **[O]** was decided by the owner. **[T]** was tried. **[A]** is assumed. All else is a proposal.
 
@@ -43,6 +43,7 @@ A language model needs to check facts at their source. For that it must find pag
 | WEB-7 | Programs that read a PDF run in a sandbox without network and files, and with limits. Without a working sandbox, no PDF is read |
 | WEB-8 | Time, size and length are limited. What was cut off is marked |
 | WEB-15 | A page or file can be searched for phrases, far beyond the size that is given as text, without keeping it in memory. The result says how much was searched, and never that something is not there if only a part was read |
+| WEB-19 | If a known site refuses, or gives hardly any text, the answer names the official way to what it has, or says that there is none. The service never goes there by itself. Nothing is sent to a site that allows no programs at all, unless the user has a key for it |
 | WEB-9 | Each error has a code that a client can act on |
 | WEB-10 | If SearXNG or a program is missing, the answer names it, and the rest goes on working |
 | WEB-11 | Neither searches, addresses, pages nor files are logged or kept on disk |
@@ -139,8 +140,15 @@ SearXNG is a program of its own that the user starts, on `127.0.0.1` too. Only t
 - Up to 5 redirects, each checked like the first. Not from `https` to `http`
 - At most 4 at a time. Calls for the same host start at least 1 s after each other, and that wait is not in the 30 s
 - Repeated by itself in one case only [O]: with 429, if the site asks for at most 10 s in `Retry-After`, the same address is asked once more after that time
-- A status other than 200 is an error that names the address as the client gave it. If that led on to another host, only the name of the host is there, as the rest is by a stranger. With 401 and 403, it says that other addresses of the site may work. With 429, it says when to try again, from `Retry-After`, or that the site does not say, and to fetch other things first
-- With 403, 404 and 410, the error also says how to look for an old copy in the Wayback Machine. The service never goes there by itself: the archive is another stranger, and the user has agreed only to the address that was shown. There is no such hint for a site with a key, as its pages are not public, and none for the archive itself. With 404 from the archive, it says that there is probably no copy
+- A status other than 200 is an error that names the address as the client gave it. If that led on to another host, only the name of the host is there, as the rest is by a stranger. With 401 and 403, it says that other addresses of the site may work, unless there is advice for it (WEB-19). With 429, it says when to try again, from `Retry-After`, or that the site does not say, and to fetch other things first
+- With 403, 404 and 410, the error also says how to look for an old copy in the Wayback Machine. The service never goes there by itself: the archive is another stranger, and the user has agreed only to the address that was shown. There is no such hint for a site with a key, as its pages are not public, none for the archive itself, and none beside advice for a known site. With 404 from the archive, it says that there is probably no copy
+
+**Known sites (WEB-19).** A table in [the code](../src/web_tool_service/sites.py) has sites that refuse programs, and for each a sentence of advice, such as the address of its interface. It follows the error with 401, 403, 429 and 202, and is a note for an HTML page with fewer than 200 characters of text, but not with `raw`.
+
+- The site that answered counts, and if it is not in the table, the one that was asked. An entry is for its hosts and all their subdomains
+- The advice is fixed text. Nothing in it is from a page, a header or an address. If the official way needs a key, the answer says whether the user has one
+- Who is on the official way already gets no advice, as it would lead in a circle
+- A closed site, now only Reddit, whose `robots.txt` forbids all programs, is answered at once with `site_failed`, also if a redirect leads there. Nothing is looked up or sent. If the user has a key that would be sent with the request, it is fetched as usual
 
 **Only public addresses (WEB-2).** The service stands inside the user's network, so a page or a model must not reach a router or a local server through it. The service looks up the name itself, refuses if **any** address is not public, and connects to exactly the addresses that it checked. So a name that changes in between gains nothing. Not public are this machine, private, shared, link-local, unique local, multicast, reserved and documentation addresses, and IPv6 addresses that contain such an IPv4 one. A proxy from the environment is not used, as it would look up names past the check. A firewall that keeps the service's account out of the local network is a second wall.
 
@@ -224,6 +232,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Limits:** a site that is slow, silent or endless; a small file that unpacks to a huge one; redirects in a circle
 - **Keys:** another host, port or scheme; redirects away, back and to the site; a site that repeats the key, in all forms and in two parts; mistakes in the file, and who can read it
 - **Looking for phrases:** accents in both forms, words and letters that are split between two parts of a page, long lines, a page that breaks off or is too large or slow, a small file that unpacks to a huge one
+- **Known sites:** the whole message for each status; redirects between known and unknown ones; the official way itself, with and without a key; that a closed site gets no request; the form of each entry
 - **Text:** broken HTML, deep nesting, encodings, JSON-LD, tables, hidden characters
 - **HTML files:** links, encodings, too large, and what is none
 - **Paths of files:** only the name is in messages, and nothing of them in the log; odd ones, and wrong forms
@@ -231,7 +240,7 @@ No test uses the internet: a local server plays the sites, and another SearXNG.
 - **Reading on:** how often a site is asked; the time and the size; `no-store`; an address that changes to a page or fails; email addresses; redirects; a call that is stopped
 - **Search:** some engines failed, with and without results from the others, all failed, no SearXNG
 - **Access:** no secret, a wrong one, an `Origin`, a foreign `Host`
-- **By hand:** the trial of section 5 again before each release, as engines change
+- **By hand:** the trial of section 5 again before each release, as engines change. Also `uv run python -m web_tool_service.sites`, which makes one real request for each official way, and says which no longer answers as expected
 
 ## 11. Order of work
 
