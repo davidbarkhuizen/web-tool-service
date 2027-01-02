@@ -1,0 +1,84 @@
+import asyncio
+import re
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from web_tool_service.errors import ToolError
+from web_tool_service.net import check_url
+from web_tool_service.sites import SITES, Entry, check_all, entry_for, is_at
+
+
+@pytest.mark.parametrize("entry", SITES, ids=lambda entry: entry.hosts[0])
+def test_each_entry_is_in_order(entry):
+    assert entry.hosts and isinstance(entry.checked, date)
+    assert 0 < len(entry.advice) <= 250
+    assert entry.advice.isascii() and entry.advice.isprintable()
+    assert not entry.advice.endswith(".")
+    assert entry.way or not entry.needs_key
+    for address in filter(None, (entry.way, entry.check and entry.check[0])):
+        assert check_url(address) == address and address.startswith("https://")
+    if entry.check:
+        # Errors repeat the address, so it must not fit by itself.
+        address, pattern = entry.check
+        assert not re.search(pattern, address)
+    # No host is in two entries, also not as a subdomain.
+    for host in entry.hosts:
+        assert [one for one in SITES if is_at(f"https://{host}/", one.hosts)] == [entry]
+
+
+def test_which_addresses_belong_to_a_site():
+    for url in (
+        "https://bmj.com/",
+        "https://www.bmj.com/content/1",
+        "HTTPS://WWW.BMJ.COM/",
+        "https://bmj.com./",
+        "http://bmj.com:8080/",
+    ):
+        assert is_at(url, ["example.com", "bmj.com"]), url
+    for url in (
+        "https://bmj.com.example/",
+        "https://notbmj.com/",
+        "https://com/",
+        "https://192.0.2.1/bmj.com",
+        "https://[2001:db8::1]/",
+        "https://example.com/?bmj.com",
+    ):
+        assert not is_at(url, ["bmj.com"]), url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Its terms are not read yet.
+        "https://stackoverflow.com/",
+        "https://serverfault.com/",
+        "https://stackexchange.com/",
+        # The host is another one.
+        "https://r.jina.ai/https://www.reddit.com/",
+        "https://web.archive.org/web/2/https://www.reddit.com/",
+    ],
+)
+def test_what_has_no_entry(url):
+    assert entry_for(url, SITES) is None
+
+
+def test_the_command_says_what_no_longer_fits(capsys):
+    class Answers:
+        async def fetch(self, url):
+            if url == "refuses":
+                raise ToolError(502, "site_failed", "it answered with status 401")
+            return SimpleNamespace(body={"fits": b"a word", "other": b"\x1b[31m\xff"}[url])
+
+    def entry(host, check=None):
+        return Entry((host,), "advice", date(2027, 1, 1), check=check)
+
+    good = (entry("a.test", ("fits", "word")), entry("b.test", ("refuses", "status 401")))
+    bad = entry("c.test", ("other", "word"))
+    assert asyncio.run(check_all(Answers(), (*good, entry("d.test")))) == 0
+    lines = ["a.test, checked 2027-01-01: ok", "b.test, checked 2027-01-01: ok"]
+    assert capsys.readouterr().out.splitlines() == lines
+    assert asyncio.run(check_all(Answers(), (bad, *good))) == 1
+    wrong = "c.test, checked 2027-01-01: '\\x1b[31m\\ufffd'"
+    assert capsys.readouterr().out.splitlines() == [wrong, *lines]

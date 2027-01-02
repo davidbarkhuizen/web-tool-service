@@ -116,3 +116,19 @@ def test_a_very_long_text_is_cut():
     assert len(cut(long, notes)) == MOST_CHARACTERS
     assert notes == [f"the text was cut off after {MOST_CHARACTERS} characters"]
     assert cut("short", more := []) == "short" and more == []
+
+
+def test_little_text_brings_advice():
+    def notes(source, **more):
+        return to_text(source.encode(), "text/html", None, URL, advice="Go there", **more)[1]
+
+    scripts = "there is little text: the page may be made by scripts, which are not run"
+    script = "<script>" + "x" * 5_000 + "</script>"
+    assert notes("<p>x") == ["Go there"]
+    assert notes(f"<p>x{script}") == [scripts, "Go there"]
+    assert notes("") == ["the page is empty", "Go there"]
+    # Neither the title nor the data count.
+    data = '<script type="application/ld+json">{"a": "' + "y" * 300 + '"}</script>'
+    assert notes(f"<title>{'t' * 300}</title>{data}<p>x") == ["Go there"]
+    assert notes("<p>" + "x" * 200) == notes("<p>x", raw=True) == []
+    assert to_text(b"x", "text/plain", None, URL, advice="Go there")[1] == []

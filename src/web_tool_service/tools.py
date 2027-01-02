@@ -346,11 +346,15 @@ class Tools:
             if page.keep:
                 self._kept.put((url, email), page)
         elif search:
-            text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
+            text, notes = to_text(
+                page.body, page.content_type, page.charset, page.url, raw, page.advice
+            )
             text, more = await asyncio.to_thread(search.in_text, text, page)
             notes = more + notes
         else:
-            text, notes = to_text(page.body, page.content_type, page.charset, page.url, raw)
+            text, notes = to_text(
+                page.body, page.content_type, page.charset, page.url, raw, page.advice
+            )
             text = cut(hide(text), notes)
             if len(text) > LONG:
                 notes.append("this is long: to look for something in it, use find")

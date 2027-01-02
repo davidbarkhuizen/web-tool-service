@@ -38,16 +38,21 @@ def cut(text: str, notes: list[str]) -> str:
 
 
 def to_text(
-    body: bytes, content_type: str, charset: str | None, url: str, raw: bool = False
+    body: bytes,
+    content_type: str,
+    charset: str | None,
+    url: str,
+    raw: bool = False,
+    advice: str = "",
 ) -> tuple[str, list[str]]:
     """The text, or with `raw` the source, and what the model has to know about it. It can be
-    longer than what is given."""
+    longer than what is given. `advice` is for a page with little text."""
     kind = content_type or _guess(body)
     if decoder := decoder_for(body, content_type, charset, raw):
         return decoder.decode(body, True), []
     if kind in HTML:
         source = body.decode(_encoding(body, charset, meta=True), "replace")
-        text, notes = _from_html(source, url)
+        text, notes = _from_html(source, url, advice)
     else:
         # The type is by a stranger, so it is only named if it looks like one.
         known = re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,60}", kind)
@@ -118,7 +123,7 @@ def _encoding(body: bytes, charset: str | None, meta: bool) -> str:
     return "utf-8"
 
 
-def _from_html(source: str, url: str) -> tuple[str, list[str]]:
+def _from_html(source: str, url: str, advice: str) -> tuple[str, list[str]]:
     # Zero bytes would end the page for the parser.
     data = source.replace("\0", "\ufffd").encode("utf-8", "replace")
     parser = html.HTMLParser(
@@ -129,15 +134,18 @@ def _from_html(source: str, url: str) -> tuple[str, list[str]]:
     except (etree.ParserError, etree.XMLSyntaxError):
         root = None
     if root is None:
-        return "", ["the page is empty"]
+        return "", ["the page is empty"] + [advice] * bool(advice)
     base = root.find(".//base[@href]")
     if base is not None:
         url = _join(url, base.get("href"))
     title = " ".join((root.findtext(".//title") or "").split())
     text = _Writer(url).write(root)
     notes = []
-    if len(data) > LARGE and len(text) < LITTLE:
+    little = len(text) < LITTLE
+    if little and len(data) > LARGE:
         notes.append("there is little text: the page may be made by scripts, which are not run")
+    if little and advice:
+        notes.append(advice)
     if title and title not in text[:1000]:
         text = f"Title: {title}\n\n{text}"
     if found := _data(root):

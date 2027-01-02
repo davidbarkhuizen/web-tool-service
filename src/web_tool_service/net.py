@@ -22,6 +22,7 @@ import httpcore
 
 from .errors import ToolError
 from .keys import Key, Keys
+from .sites import SITES, Entry, advise, entry_for, is_at
 
 CONNECT_SECONDS = 5
 ALL_SECONDS = 30
@@ -198,6 +199,8 @@ class Page:
     about_key: str | None = None
     # Whether the site lets it be used for another call.
     keep: bool = True
+    # Where else to look, if it has little text.
+    advice: str = ""
 
     def part(self, why: str = "") -> str:
         """How much of it was read."""
@@ -249,10 +252,7 @@ ARCHIVE = (
 
 def asks_for_email(url: str) -> bool:
     """Not without encryption, as others could read it on the way."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").rstrip(".")
-    asks = any(host == site or host.endswith("." + site) for site in ASK_FOR_EMAIL)
-    return asks and parts.scheme.lower() == "https"
+    return is_at(url, ASK_FOR_EMAIL) and urlsplit(url).scheme.lower() == "https"
 
 
 @dataclass
@@ -279,6 +279,7 @@ class Fetcher:
         seconds: float = ALL_SECONDS,
         search_seconds: float = SEARCH_SECONDS,
         keys: Keys | None = None,
+        sites: tuple[Entry, ...] = SITES,
     ):
         self._resolve = resolve
         self._allow = allow
@@ -286,20 +287,31 @@ class Fetcher:
         self._seconds = seconds
         self._search_seconds = search_seconds
         self.keys = keys or Keys()
+        self._sites = sites
         self._few = asyncio.Semaphore(4)
         # When the next call for a host may start.
         self._next: dict[str, float] = {}
 
     async def fetch(self, url: str, email: str | None = None, search: Search | None = None) -> Page:
         url = check_url(url)
+        key = self.keys.key_for(url)
+        self._stop_if_closed(url, url, key)
         # Not in the time for the page.
         await self._turn(urlsplit(url).hostname or "")
         try:
             async with asyncio.timeout(self._seconds) as limit, self._few:
-                key = self.keys.key_for(url)
                 return await self._follow(url, _Call(url, email, search, limit, key))
         except TimeoutError:
             raise ToolError(504, "timeout", "no answer in time") from None
+
+    def _stop_if_closed(self, url: str, asked: str, key: Key | None) -> None:
+        """Before anything is sent or looked up. With a key that will be sent, the user has an
+        agreement with the site."""
+        entry = entry_for(url, self._sites)
+        if entry is None or not entry.closed or (key and key is self.keys.key_for(url)):
+            return
+        message = _leading(url, asked, "and that")
+        raise ToolError(502, "site_failed", f"{message} was not fetched. {entry.advice}")
 
     async def _turn(self, host: str) -> None:
         now = asyncio.get_running_loop().time()
@@ -340,6 +352,7 @@ class Fetcher:
             if urlsplit(url).scheme == "https" and urlsplit(following).scheme != "https":
                 raise ToolError(502, "site_failed", leads_on, "from https to http")
             url = following
+            self._stop_if_closed(url, call.asked, call.key)
         raise ToolError(502, "site_failed", leads_on, "too many redirects")
 
     async def _patiently(self, url: str, call: _Call) -> tuple[Page | None, str]:
@@ -390,14 +403,21 @@ class Fetcher:
                 if wait is not None and wait <= MOST_PATIENCE:
                     raise _Later(max(wait, 1))
             if answer.status != 200:
-                message = _refusal(url, call.asked, answer.status, found.get("retry-after", ""))
+                advice = about_way = ""
+                if answer.status in (202, 401, 403, 429):
+                    advice, about_way = advise(url, call.asked, self.keys, self._sites)
+                retry_after = found.get("retry-after", "")
+                message = _refusal(url, call.asked, answer.status, retry_after, not advice)
                 about_key = self._about_key(url, call)
                 if about_key and answer.status in (401, 403):
                     message += f". {about_key.capitalize()}"
                 # What needs a key is in no archive, and its address is nobody else's business.
-                keys = about_key or self.keys.has(call.asked)
-                if answer.status in (403, 404, 410) and not keys and not _archived(call.asked):
+                keys = about_key or about_way or self.keys.has(call.asked)
+                hint = not (keys or advice or _archived(call.asked))
+                if answer.status in (403, 404, 410) and hint:
                     message += f". {ARCHIVE}"
+                for more in filter(None, (advice, about_way)):
+                    message += f". {more}"
                 detail = None
                 if asks and not call.email:
                     detail = "it asks programs for an email address, and none is set"
@@ -433,7 +453,9 @@ class Fetcher:
         size = int(length) if sized else None
         about_key = self._about_key(url, call)
         keep = not _no_store(answer.headers)
-        return Page(url, kind, charset, body, read, end, size, packed, about_key, keep), ""
+        advice = ". ".join(filter(None, advise(url, call.asked, self.keys, self._sites)))
+        page = Page(url, kind, charset, body, read, end, size, packed, about_key, keep, advice)
+        return page, ""
 
     def _about_key(self, url: str, call: _Call) -> str | None:
         if call.key:
@@ -474,16 +496,24 @@ class Fetcher:
         return read, End.LATE
 
 
-def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
+def _leading(url: str, asked: str, link: str) -> str:
+    """The address that was asked, and where it led to, if that is another one."""
     message = _short(asked, 150)
     if url != asked:
         # Only the host, as the rest of that address is by a stranger.
-        message += f" leads on to {_short(urlsplit(url).hostname or '', 50)}, which"
+        message += f" leads on to {_short(urlsplit(url).hostname or '', 50)}, {link}"
+    return message
+
+
+def _refusal(url: str, asked: str, status: int, retry_after: str, others: bool) -> str:
+    """`others` is whether to say that other addresses may work."""
+    message = _leading(url, asked, "which")
     message += f" answered with status {status}"
     wait = wait_in_words(retry_after, datetime.now(UTC))
     if status in (401, 403):
         message += ", so it refuses this. Do not try this address again"
-        message += ". Others of the site may work"
+        if others:
+            message += ". Others of the site may work"
     elif status == 429:
         again = f"Try again in {wait}" if wait else "It does not say when to try again"
         message += f": too many requests. {again}. Fetch other things first, and then this alone"
@@ -495,8 +525,7 @@ def _refusal(url: str, asked: str, status: int, retry_after: str) -> str:
 
 
 def _archived(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
-    return host == "archive.org" or host.endswith(".archive.org")
+    return is_at(url, ["archive.org"])
 
 
 def _short(text: str, most: int) -> str:
