@@ -41,10 +41,15 @@ class Pages:
     cut: bool = False
 
     def more(self, tool: str) -> str:
-        """How to get the others, if there are some."""
+        """How to get the others, if there are some. `tool` is what a model calls for them."""
         if self.done >= self.last:
             return ""
-        return f". Call {tool} again with first_page {self.done + 1} for more"
+        return f"Call {tool} again with first_page {self.done + 1} for more"
+
+    def result(self) -> tuple[str, list[str]]:
+        """The text, and what the model has to know about it."""
+        part = [f"pages {self.first}-{self.done} of {self.total}"] * (self.done < self.last)
+        return "\n".join(self.parts), part + self.notes
 
 
 class Reader:
@@ -63,22 +68,6 @@ class Reader:
         if missing("tesseract"):
             problems.append("scanned PDF files cannot be read: tesseract-ocr is not installed")
         return problems
-
-    async def read(
-        self,
-        tool: str,
-        name: str,
-        body: bytes,
-        first_page: int = 1,
-        page_count: int | None = None,
-        ocr: bool = False,
-    ) -> tuple[str, list[str]]:
-        """The text of some pages, and what the model has to know about it. `tool` is what it
-        calls for the others."""
-        pages = await self.pages(name, body, first_page, page_count, ocr)
-        if more := pages.more(tool):
-            pages.notes.insert(0, f"pages {pages.first}-{pages.done} of {pages.total}{more}")
-        return "\n".join(pages.parts), pages.notes
 
     async def pages(
         self,

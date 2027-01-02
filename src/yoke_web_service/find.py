@@ -281,7 +281,7 @@ class PageSearch:
         note = f"searched all pages: {pages.total}"
         if not all_pages:
             note = f"searched only pages {pages.first}-{pages.done} of {pages.total}"
-        notes = [note + pages.more("fetch_url")]
+        notes = [note]
         if pages.unread:
             notes.append(f"pictures that could not be read, or empty: page {_some(pages.unread)}")
         if pages.by_ocr:

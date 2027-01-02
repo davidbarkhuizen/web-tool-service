@@ -16,9 +16,13 @@ LONG = b"A line that is long enough"
 SIZES = "head -c 200 | head -2 | tail -1; cat > /dev/null"
 
 
-def read(body, *arguments, more=(), tool="read_pdf", **named):
+def pages_of(body, *arguments, more=(), **named):
     reader = Reader(Sandbox(more))
-    return asyncio.run(reader.read(tool, "a.pdf", body, *arguments, **named))
+    return asyncio.run(reader.pages("a.pdf", body, *arguments, **named))
+
+
+def read(body, *arguments, **named):
+    return pages_of(body, *arguments, **named).result()
 
 
 def fails(body, *arguments, **named):
@@ -36,9 +40,11 @@ def test_text_is_read_page_by_page():
     assert notes == []
     text, notes = read(body, 2)
     assert text.startswith("[page 2 of 2") and "page 1" not in text and notes == []
-    text, notes = read(body, 1, 1, tool="fetch_url")
+    # Nobody wanted the others.
+    pages = pages_of(body, 1, 1)
+    text, notes = pages.result()
     assert "page 2" not in text
-    assert notes == []
+    assert notes == [] and pages.more("read_pdf") == ""
 
 
 def test_a_picture_is_read_by_ocr(tmp_path, monkeypatch):
@@ -57,12 +63,15 @@ def test_a_picture_is_read_by_ocr(tmp_path, monkeypatch):
 def test_ocr_of_many_pages_is_done_in_parts(tmp_path, monkeypatch):
     more = stand_in(tmp_path / "bin", monkeypatch, "cat > /dev/null; echo read")
     body = pdf(*[WHITE] * 6, LONG)
-    text, notes = read(body, more=more)
+    pages = pages_of(body, more=more)
+    text, notes = pages.result()
     assert text.count("read by OCR") == 5 and "page 6" not in text
-    assert notes == ["pages 1-5 of 7. Call read_pdf again with first_page 6 for more"]
-    text, notes = read(body, 6, more=more)
+    assert notes == ["pages 1-5 of 7"]
+    assert pages.more("read_pdf") == "Call read_pdf again with first_page 6 for more"
+    pages = pages_of(body, 6, more=more)
+    text, notes = pages.result()
     assert text.startswith("[page 6 of 7: read by OCR") and "[page 7 of 7: text" in text
-    assert notes == []
+    assert notes == [] and pages.more("read_pdf") == ""
 
 
 def test_a_huge_page_gets_a_smaller_picture(tmp_path, monkeypatch):
@@ -124,13 +133,16 @@ def test_a_password(tmp_path):
 
 def test_too_much_text_comes_in_parts(monkeypatch):
     monkeypatch.setattr(module, "MOST_CHARACTERS", 200)
-    text, notes = read(pdf(*[LONG * 2] * 20))
+    pages = pages_of(pdf(*[LONG * 2] * 20))
+    text, notes = pages.result()
     assert text.startswith("[page 1 of 20") and len(text) <= 200
     done = text.count("[page ")
-    again = f"Call read_pdf again with first_page {done + 1} for more"
-    assert notes == [f"pages 1-{done} of 20. {again}"]
-    _, notes = read(pdf(b"\n".join([LONG] * 20)))
-    assert notes == ["page 1 was cut off after 200 characters"]
+    assert notes == [f"pages 1-{done} of 20"]
+    assert pages.more("fetch_url") == f"Call fetch_url again with first_page {done + 1} for more"
+    # The rest of a page cannot be had.
+    pages = pages_of(pdf(b"\n".join([LONG] * 20)))
+    assert pages.result()[1] == ["page 1 was cut off after 200 characters"]
+    assert pages.more("read_pdf") == ""
 
 
 @pytest.mark.skipif(not shutil.which("tesseract"), reason="needs Tesseract")
